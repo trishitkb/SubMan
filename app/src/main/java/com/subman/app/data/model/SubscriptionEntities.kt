@@ -63,6 +63,7 @@ data class SubscriptionEntity(
     val startDateEpochMillis: Long?,
     val nextRenewalDateEpochMillis: Long?,
     val autoRenew: Boolean,
+    val notes: String?,
     val createdAtEpochMillis: Long,
 )
 

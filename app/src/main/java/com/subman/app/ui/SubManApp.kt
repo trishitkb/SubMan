@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -17,7 +18,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -25,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.subman.app.data.local.SubscriptionRow
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -46,10 +53,29 @@ fun SubManApp(
     viewModel: DashboardViewModel,
 ) {
     val navController = rememberNavController()
+    var showSubscriptionEditor by remember { mutableStateOf(false) }
+    var editingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
     Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    editingSubscription = null
+                    viewModel.clearOperationError()
+                    showSubscriptionEditor = true
+                },
+            ) {
+                Text(
+                    "+",
+                    modifier = Modifier.semantics {
+                        contentDescription = "Add subscription"
+                    },
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            }
+        },
         bottomBar = {
             NavigationBar {
                 destinations.forEach { destination ->
@@ -88,11 +114,29 @@ fun SubManApp(
                 )
             }
             composable("subscriptions") {
-                SubscriptionsScreen(viewModel)
+                SubscriptionManagementScreen(
+                    viewModel = viewModel,
+                    onEdit = { subscription ->
+                        editingSubscription = subscription
+                        viewModel.clearOperationError()
+                        showSubscriptionEditor = true
+                    },
+                )
             }
             composable("settings") {
                 SettingsScreen(viewModel)
             }
+        }
+
+        if (showSubscriptionEditor) {
+            SubscriptionEditorDialog(
+                viewModel = viewModel,
+                initial = editingSubscription,
+                onDismiss = {
+                    showSubscriptionEditor = false
+                    viewModel.clearOperationError()
+                },
+            )
         }
     }
 }
@@ -174,50 +218,6 @@ private fun SummaryCard(title: String, value: String) {
         ) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(value, style = MaterialTheme.typography.headlineSmall)
-        }
-    }
-}
-
-@Composable
-private fun SubscriptionsScreen(viewModel: DashboardViewModel) {
-    val subscriptions by viewModel.subscriptions.collectAsState()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Text("Subscriptions", style = MaterialTheme.typography.headlineMedium)
-        }
-        if (subscriptions.isEmpty()) {
-            item {
-                Text(
-                    "Your subscription list is empty.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(subscriptions) { subscription ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(subscription.serviceName, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            listOfNotNull(
-                                subscription.category,
-                                subscription.planName,
-                                subscription.status.lowercase()
-                                    .replaceFirstChar { it.uppercase() },
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
         }
     }
 }

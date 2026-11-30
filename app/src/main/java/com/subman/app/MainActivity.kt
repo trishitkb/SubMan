@@ -15,7 +15,9 @@ import com.subman.app.ui.theme.SubManTheme
 
 class MainActivity : ComponentActivity() {
     private val database by lazy {
-        Room.databaseBuilder(applicationContext, AppDatabase::class.java, "subman.db").build()
+        Room.databaseBuilder(applicationContext, AppDatabase::class.java, "subman.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
     }
 
     private val dashboardViewModel: DashboardViewModel by viewModels {

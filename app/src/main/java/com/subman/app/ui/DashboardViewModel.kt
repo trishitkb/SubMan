@@ -99,6 +99,10 @@ class DashboardViewModel(
         settingsRepository.defaultRepeatDaily
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val monthlyLimitMinorUnits: StateFlow<Long?> =
+        settingsRepository.monthlyLimitMinorUnits
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val scenarios: StateFlow<List<ScenarioWithAdjustments>> =
         subscriptionRepository.observeScenarios()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -356,6 +360,12 @@ class DashboardViewModel(
         }
     }
 
+    fun setMonthlyLimitMinorUnits(limitMinorUnits: Long?) {
+        viewModelScope.launch {
+            settingsRepository.setMonthlyLimitMinorUnits(limitMinorUnits)
+        }
+    }
+
     suspend fun ensureCalendarEvents(fromEpochMillis: Long, untilEpochMillis: Long) {
         _calendarError.value = null
         try {
@@ -520,6 +530,7 @@ class DashboardViewModel(
         nextRenewalDateEpochMillis: Long?,
         autoRenew: Boolean,
         notes: String?,
+        trialEndEpochMillis: Long?,
     ): Boolean {
         _operationError.value = null
         val now = System.currentTimeMillis()
@@ -552,6 +563,7 @@ class DashboardViewModel(
             autoRenew = autoRenew,
             notes = notes?.trim()?.takeIf(String::isNotEmpty),
             createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+            trialEndEpochMillis = trialEndEpochMillis,
         )
 
         return try {

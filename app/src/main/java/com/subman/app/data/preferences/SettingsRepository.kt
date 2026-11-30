@@ -2,6 +2,7 @@ package com.subman.app.data.preferences
 
 import android.content.Context
 import com.subman.app.data.AppSettingsBackup
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -21,6 +22,7 @@ class SettingsRepository(private val context: Context) {
     private val defaultReminderHourKey = intPreferencesKey("default_reminder_hour")
     private val defaultReminderMinuteKey = intPreferencesKey("default_reminder_minute")
     private val defaultRepeatDailyKey = booleanPreferencesKey("default_repeat_daily")
+    private val monthlyLimitMinorUnitsKey = longPreferencesKey("monthly_limit_minor_units")
 
     val currencyCode: Flow<String> = context.settingsDataStore.data.map { preferences ->
         preferences[currencyKey] ?: "INR"
@@ -48,6 +50,10 @@ class SettingsRepository(private val context: Context) {
 
     val defaultRepeatDaily: Flow<Boolean> = context.settingsDataStore.data.map { preferences ->
         preferences[defaultRepeatDailyKey] ?: false
+    }
+
+    val monthlyLimitMinorUnits: Flow<Long?> = context.settingsDataStore.data.map { preferences ->
+        preferences[monthlyLimitMinorUnitsKey]
     }
 
     suspend fun setCurrencyCode(currencyCode: String) {
@@ -87,6 +93,16 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setMonthlyLimitMinorUnits(limitMinorUnits: Long?) {
+        context.settingsDataStore.edit { preferences ->
+            if (limitMinorUnits == null) {
+                preferences.remove(monthlyLimitMinorUnitsKey)
+            } else {
+                preferences[monthlyLimitMinorUnitsKey] = limitMinorUnits
+            }
+        }
+    }
+
     suspend fun backupSettings(): AppSettingsBackup {
         val preferences = context.settingsDataStore.data.first()
         return AppSettingsBackup(
@@ -97,6 +113,7 @@ class SettingsRepository(private val context: Context) {
             defaultReminderHour = preferences[defaultReminderHourKey] ?: 9,
             defaultReminderMinute = preferences[defaultReminderMinuteKey] ?: 0,
             defaultRepeatDaily = preferences[defaultRepeatDailyKey] ?: false,
+            monthlyLimitMinorUnits = preferences[monthlyLimitMinorUnitsKey],
         )
     }
 
@@ -109,6 +126,11 @@ class SettingsRepository(private val context: Context) {
             preferences[defaultReminderHourKey] = settings.defaultReminderHour
             preferences[defaultReminderMinuteKey] = settings.defaultReminderMinute
             preferences[defaultRepeatDailyKey] = settings.defaultRepeatDaily
+            if (settings.monthlyLimitMinorUnits == null) {
+                preferences.remove(monthlyLimitMinorUnitsKey)
+            } else {
+                preferences[monthlyLimitMinorUnitsKey] = settings.monthlyLimitMinorUnits
+            }
         }
     }
 }

@@ -32,7 +32,7 @@ import com.subman.app.data.model.HouseholdMemberEntity
         HouseholdMemberEntity::class,
         SubscriptionContributionEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -223,6 +223,14 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE UNIQUE INDEX IF NOT EXISTS " +
                         "index_subscription_contributions_subscriptionId_householdMemberId " +
                         "ON subscription_contributions(subscriptionId, householdMemberId)",
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE subscriptions ADD COLUMN trialEndEpochMillis INTEGER DEFAULT NULL",
                 )
             }
         }

@@ -910,6 +910,12 @@ I would avoid building the full application in one go. The renewal engine, event
 | 7. Quality of life         | Backup, restore, CSV, widgets, calendar export |
 | 8. Advanced                | Scenarios, price history, household tracking   |
 
+### **Phase 9 behavior**
+
+- Subscriptions may store an optional free-trial end date. Trials ending within seven days are highlighted on the subscription card and Overview screen.
+- The Settings screen accepts an optional monthly spending limit in the active display currency. Overview warns when projected active monthly spending exceeds that limit; limits are not converted across currencies.
+- Phase 9 remains offline-first and is included in full `.subman` backups. Trial and limit fields default safely when restoring older backup versions.
+
 ### **Phase 8 behavior**
 
 - What-if scenarios store signed monthly adjustments separately from real subscriptions. Projections are grouped by currency and do not assume exchange rates.

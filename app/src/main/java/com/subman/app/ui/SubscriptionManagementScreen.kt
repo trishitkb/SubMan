@@ -334,6 +334,20 @@ private fun SubscriptionCard(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            subscription.trialEndEpochMillis?.let { trialEnd ->
+                val now = System.currentTimeMillis()
+                if (trialEnd >= now) {
+                    Text(
+                        "Trial ends · ${formatDate(trialEnd)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (trialEnd - now <= 7L * 24L * 60L * 60L * 1000L) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEdit) {
                     Text("Edit")
@@ -644,6 +658,9 @@ fun SubscriptionEditorDialog(
     var renewalDate by remember(initial?.id) {
         mutableStateOf(initial?.nextRenewalDateEpochMillis)
     }
+    var trialEndDate by remember(initial?.id) {
+        mutableStateOf(initial?.trialEndEpochMillis)
+    }
     var validationError by remember(initial?.id) { mutableStateOf<String?>(null) }
     var showPresets by remember { mutableStateOf(false) }
     val amountLabel = "Amount ($currencyCode)"
@@ -725,6 +742,11 @@ fun SubscriptionEditorDialog(
                     value = renewalDate,
                     onValueChange = { renewalDate = it },
                 )
+                DateField(
+                    label = "Free-trial end date (optional)",
+                    value = trialEndDate,
+                    onValueChange = { trialEndDate = it },
+                )
                 OutlinedTextField(
                     value = website,
                     onValueChange = { website = it },
@@ -768,6 +790,9 @@ fun SubscriptionEditorDialog(
                         startDate != null && renewalDate != null &&
                             renewalDate!! < startDate!! ->
                             validationError = "Next renewal date can't be before the start date."
+                        trialEndDate != null && startDate != null &&
+                            trialEndDate!! < startDate!! ->
+                            validationError = "Trial end date can't be before the start date."
                         else -> {
                             validationError = null
                             scope.launch {
@@ -786,6 +811,7 @@ fun SubscriptionEditorDialog(
                                     nextRenewalDateEpochMillis = renewalDate,
                                     autoRenew = autoRenew,
                                     notes = notes,
+                                    trialEndEpochMillis = trialEndDate,
                                 )
                                 if (saved) onDismiss()
                             }

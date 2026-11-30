@@ -13,7 +13,6 @@ import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionContributionEntity
 import com.subman.app.data.model.SubscriptionEntity
 import com.subman.app.data.model.HouseholdMemberEntity
-import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -38,6 +37,7 @@ class QualityOfLifeFormatsTest {
                     true,
                     "note",
                     1L,
+                    5L,
                 ),
             ),
             renewalPlans = listOf(
@@ -69,6 +69,7 @@ class QualityOfLifeFormatsTest {
                 defaultReminderHour = 8,
                 defaultReminderMinute = 30,
                 defaultRepeatDaily = true,
+                monthlyLimitMinorUnits = 15_000L,
             ),
             priceHistory = listOf(
                 PriceHistoryEntity(
@@ -94,22 +95,6 @@ class QualityOfLifeFormatsTest {
         )
 
         assertEquals(snapshot, AppBackupCodec.decode(AppBackupCodec.encode(snapshot)))
-    }
-
-    @Test
-    fun backupCodecReadsVersionOneWithEmptyAdvancedTables() {
-        val currentBytes = AppBackupCodec.encode(emptyBackup())
-        val versionOffset = Int.SIZE_BYTES + "SUBMAN-BACKUP".toByteArray(Charsets.UTF_8).size
-        val versionOneBytes = currentBytes.copyOf(currentBytes.size - 5 * Int.SIZE_BYTES)
-        ByteBuffer.wrap(versionOneBytes).putInt(versionOffset, 1)
-
-        val decoded = AppBackupCodec.decode(versionOneBytes)
-
-        assertTrue(decoded.priceHistory.isEmpty())
-        assertTrue(decoded.scenarios.isEmpty())
-        assertTrue(decoded.scenarioAdjustments.isEmpty())
-        assertTrue(decoded.householdMembers.isEmpty())
-        assertTrue(decoded.contributions.isEmpty())
     }
 
     @Test

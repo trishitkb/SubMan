@@ -35,6 +35,7 @@ data class AppSettingsBackup(
     val defaultReminderHour: Int = 9,
     val defaultReminderMinute: Int = 0,
     val defaultRepeatDaily: Boolean = false,
+    val monthlyLimitMinorUnits: Long? = null,
 )
 
 data class AppBackupSnapshot(
@@ -55,7 +56,7 @@ data class AppBackupSnapshot(
 
 object AppBackupCodec {
     private const val MAGIC = "SUBMAN-BACKUP"
-    private const val VERSION = 2
+    private const val VERSION = 3
     private const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
     private const val MAX_ROWS = 10_000
     private const val MAX_TEXT_BYTES = 1024 * 1024
@@ -93,6 +94,7 @@ object AppBackupCodec {
                 writeBoolean(subscription.autoRenew)
                 writeNullableText(subscription.notes)
                 writeLong(subscription.createdAtEpochMillis)
+                if (VERSION >= 3) writeNullableLong(subscription.trialEndEpochMillis)
             }
             output.writeRows(snapshot.renewalPlans) { plan ->
                 writeText(plan.id)
@@ -141,6 +143,7 @@ object AppBackupCodec {
                 output.writeInt(defaultReminderHour)
                 output.writeInt(defaultReminderMinute)
                 output.writeBoolean(defaultRepeatDaily)
+                output.writeNullableLong(monthlyLimitMinorUnits)
             }
             output.writeRows(snapshot.priceHistory) { record ->
                 writeText(record.id)
@@ -223,6 +226,7 @@ object AppBackupCodec {
                     autoRenew = readBoolean(),
                     notes = readNullableText(),
                     createdAtEpochMillis = readLong(),
+                    trialEndEpochMillis = if (version >= 3) readNullableLong() else null,
                 )
             }
             val renewalPlans = input.readRows {
@@ -280,6 +284,7 @@ object AppBackupCodec {
                 defaultReminderHour = input.readInt(),
                 defaultReminderMinute = input.readInt(),
                 defaultRepeatDaily = input.readBoolean(),
+                monthlyLimitMinorUnits = if (version >= 3) input.readNullableLong() else null,
             )
             val priceHistory = if (version >= 2) input.readRows {
                 PriceHistoryEntity(
@@ -455,7 +460,9 @@ object AppBackupCodec {
         require(
             snapshot.settings.defaultReminderDays >= 0 &&
                 snapshot.settings.defaultReminderHour in 0..23 &&
-                snapshot.settings.defaultReminderMinute in 0..59,
+                snapshot.settings.defaultReminderMinute in 0..59 &&
+                (snapshot.settings.monthlyLimitMinorUnits == null ||
+                    snapshot.settings.monthlyLimitMinorUnits >= 0L),
         ) { "The backup contains invalid reminder settings." }
         require(
             snapshot.services.size + snapshot.plans.size + snapshot.subscriptions.size +

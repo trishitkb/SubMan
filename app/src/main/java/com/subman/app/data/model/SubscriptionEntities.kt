@@ -66,6 +66,7 @@ data class SubscriptionEntity(
     val autoRenew: Boolean,
     val notes: String?,
     val createdAtEpochMillis: Long,
+    @ColumnInfo(defaultValue = "NULL") val trialEndEpochMillis: Long? = null,
 )
 
 @Entity(

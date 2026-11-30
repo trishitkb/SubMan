@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -29,6 +30,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -52,6 +55,7 @@ import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.CategorySpend
 import com.subman.app.data.CurrencyTotal
 import com.subman.app.data.DashboardMetrics
+import com.subman.app.data.Phase9Metrics
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.NextRenewalWidgetProvider
@@ -241,6 +245,8 @@ fun SubManApp(
 private fun OverviewScreen(viewModel: DashboardViewModel) {
     val subscriptions by viewModel.subscriptions.collectAsState()
     val actualSpending by viewModel.actualSpending.collectAsState()
+    val currencyCode by viewModel.currencyCode.collectAsState()
+    val monthlyLimitMinorUnits by viewModel.monthlyLimitMinorUnits.collectAsState()
     val selectedForecastMonths = remember { mutableStateOf(3) }
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
@@ -253,6 +259,16 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
     val forecastEvents by forecastFlow.collectAsState(initial = emptyList())
     val spendingSummary = remember(subscriptions) {
         DashboardMetrics.summarize(subscriptions)
+    }
+    val trialWarnings = remember(subscriptions) {
+        Phase9Metrics.trialWarnings(subscriptions, System.currentTimeMillis())
+    }
+    val limitExceeded = remember(spendingSummary.monthlyByCurrency, currencyCode, monthlyLimitMinorUnits) {
+        Phase9Metrics.spendingLimitExceeded(
+            spendingSummary.monthlyByCurrency,
+            currencyCode,
+            monthlyLimitMinorUnits,
+        )
     }
 
     LaunchedEffect(fromEpochMillis, forecastUntilEpochMillis) {
@@ -279,6 +295,38 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                     "Your subscriptions at a glance",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (trialWarnings.isNotEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Trials ending soon", style = MaterialTheme.typography.titleMedium)
+                        trialWarnings.forEach { warning ->
+                            Text(
+                                "${warning.serviceName} · trial ends " +
+                                    formatTrialEndDate(warning.trialEndEpochMillis),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (limitExceeded) {
+            item {
+                SummaryCard(
+                    title = "Monthly spending limit exceeded",
+                    value = "${formatAmount(
+                        spendingSummary.monthlyByCurrency.firstOrNull {
+                            it.currencyCode == currencyCode
+                        }?.amountMinorUnits ?: 0L,
+                        currencyCode,
+                    )} of ${formatAmount(monthlyLimitMinorUnits ?: 0L, currencyCode)}",
                 )
             }
         }
@@ -495,6 +543,14 @@ private fun formatAmount(amountMinorUnits: Long, currencyCode: String): String {
     return formatter.format(BigDecimal.valueOf(amountMinorUnits, 2))
 }
 
+private fun formatTrialEndDate(epochMillis: Long): String =
+    java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+        .format(
+            java.time.Instant.ofEpochMilli(epochMillis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate(),
+        )
+
 @Composable
 private fun SummaryCard(title: String, value: String) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -512,11 +568,20 @@ private fun SummaryCard(title: String, value: String) {
 private fun SettingsScreen(viewModel: DashboardViewModel) {
     val currencyCode by viewModel.currencyCode.collectAsState()
     val theme by viewModel.theme.collectAsState()
+    val monthlyLimitMinorUnits by viewModel.monthlyLimitMinorUnits.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var transferFailed by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+    var limitText by remember(monthlyLimitMinorUnits) {
+        mutableStateOf(
+            monthlyLimitMinorUnits?.let {
+                java.math.BigDecimal.valueOf(it, 2).toPlainString()
+            }.orEmpty(),
+        )
+    }
+    var limitError by remember { mutableStateOf<String?>(null) }
 
     fun launchTransfer(operation: suspend () -> String) {
         scope.launch {
@@ -601,6 +666,53 @@ private fun SettingsScreen(viewModel: DashboardViewModel) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Currency: $currencyCode")
         Text("Theme: ${theme.lowercase().replaceFirstChar { it.uppercase() }}")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Monthly spending limit", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = limitText,
+                    onValueChange = {
+                        limitText = it
+                        limitError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Limit ($currencyCode), optional") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                )
+                limitError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val parsed = com.subman.app.data.MoneyParser.parseMinorUnits(limitText)
+                            if (limitText.isBlank()) {
+                                viewModel.setMonthlyLimitMinorUnits(null)
+                            } else if (parsed == null || parsed < 0L) {
+                                limitError = "Enter a valid limit with up to two decimal places."
+                            } else {
+                                viewModel.setMonthlyLimitMinorUnits(parsed)
+                            }
+                        },
+                    ) {
+                        Text("Save limit")
+                    }
+                    TextButton(
+                        onClick = {
+                            limitText = ""
+                            limitError = null
+                            viewModel.setMonthlyLimitMinorUnits(null)
+                        },
+                    ) {
+                        Text("Clear")
+                    }
+                }
+            }
+        }
         ReminderPreferencesPanel(viewModel)
         Text("Backup and portability", style = MaterialTheme.typography.titleLarge)
         Button(

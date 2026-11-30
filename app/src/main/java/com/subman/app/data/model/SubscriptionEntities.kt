@@ -1,5 +1,6 @@
 package com.subman.app.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -159,7 +160,7 @@ data class PaymentRecordEntity(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("subscriptionId")],
+    indices = [Index(value = ["subscriptionId"], unique = true)],
 )
 data class ReminderRuleEntity(
     @PrimaryKey val id: String,
@@ -168,4 +169,7 @@ data class ReminderRuleEntity(
     val hourOfDay: Int,
     val minute: Int,
     val enabled: Boolean,
+    @ColumnInfo(defaultValue = "0") val repeatDaily: Boolean = false,
+    @ColumnInfo(defaultValue = "NULL") val nextTriggerEpochMillis: Long? = null,
+    @ColumnInfo(defaultValue = "NULL") val snoozedUntilEpochMillis: Long? = null,
 )

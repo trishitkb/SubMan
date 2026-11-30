@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.subman.app.data.RenewalEventGenerator
+import com.subman.app.data.ReminderManager
 import com.subman.app.data.SubscriptionRepository
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
@@ -14,6 +15,7 @@ import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
+import com.subman.app.data.model.ReminderRuleEntity
 import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionEntity
 import com.subman.app.data.preferences.SettingsRepository
@@ -30,6 +32,7 @@ import java.util.UUID
 class DashboardViewModel(
     subscriptionRepository: SubscriptionRepository,
     settingsRepository: SettingsRepository,
+    private val reminderManager: ReminderManager,
 ) : ViewModel() {
     private val today = LocalDate.now()
     private val todayStart = today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -79,6 +82,26 @@ class DashboardViewModel(
         settingsRepository.theme
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "LIGHT")
 
+    val remindersEnabled: StateFlow<Boolean> =
+        settingsRepository.remindersEnabled
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val defaultReminderDays: StateFlow<Int> =
+        settingsRepository.defaultReminderDays
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 3)
+
+    val defaultReminderHour: StateFlow<Int> =
+        settingsRepository.defaultReminderHour
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 9)
+
+    val defaultReminderMinute: StateFlow<Int> =
+        settingsRepository.defaultReminderMinute
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val defaultRepeatDaily: StateFlow<Boolean> =
+        settingsRepository.defaultRepeatDaily
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     fun observeCalendarEvents(
         fromEpochMillis: Long,
         untilEpochMillis: Long,
@@ -89,6 +112,72 @@ class DashboardViewModel(
     )
 
     fun observePlans(serviceId: String) = subscriptionRepository.observePlans(serviceId)
+
+    fun observeReminderRule(subscriptionId: String) =
+        subscriptionRepository.observeReminderRule(subscriptionId)
+
+    suspend fun saveReminderRule(
+        subscription: SubscriptionRow,
+        enabled: Boolean,
+        daysBefore: Int,
+        hourOfDay: Int,
+        minute: Int,
+        repeatDaily: Boolean,
+    ): Boolean {
+        _operationError.value = null
+        if (daysBefore < 0 || hourOfDay !in 0..23 || minute !in 0..59) {
+            _operationError.value = "Choose a valid reminder lead time and time of day."
+            return false
+        }
+        return try {
+            reminderManager.saveRule(
+                ReminderRuleEntity(
+                    id = subscription.id,
+                    subscriptionId = subscription.id,
+                    daysBefore = daysBefore,
+                    hourOfDay = hourOfDay,
+                    minute = minute,
+                    enabled = enabled,
+                    repeatDaily = repeatDaily,
+                ),
+            )
+            true
+        } catch (exception: SQLiteException) {
+            Log.e("SubMan", "Unable to save reminder rule", exception)
+            _operationError.value = "Couldn't save this reminder. Please try again."
+            false
+        }
+    }
+
+    fun setRemindersEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            _operationError.value = null
+            try {
+                reminderManager.setGlobalEnabled(enabled)
+            } catch (exception: SQLiteException) {
+                Log.e("SubMan", "Unable to update global reminder setting", exception)
+                _operationError.value = "Couldn't update reminder settings. Please try again."
+            }
+        }
+    }
+
+    fun setDefaultReminderDays(days: Int) {
+        viewModelScope.launch {
+            settingsRepository.setDefaultReminderDays(days)
+        }
+    }
+
+    fun setDefaultReminderTime(hourOfDay: Int, minute: Int) {
+        viewModelScope.launch {
+            settingsRepository.setDefaultReminderTime(hourOfDay, minute)
+        }
+    }
+
+    fun setDefaultRepeatDaily(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDefaultRepeatDaily(enabled)
+        }
+    }
 
     suspend fun ensureCalendarEvents(fromEpochMillis: Long, untilEpochMillis: Long) {
         _calendarError.value = null
@@ -218,6 +307,7 @@ class DashboardViewModel(
                 event = event,
                 fromEpochMillis = todayStart,
             )
+            reminderManager.reschedule(subscription.id, preserveSnooze = false)
             viewModelScope.launch {
                 ensureCalendarEvents(
                     fromEpochMillis = today.minusDays(30)
@@ -294,6 +384,7 @@ class DashboardViewModel(
                 subscription = subscription,
                 fromEpochMillis = todayStart,
             )
+            reminderManager.reschedule(subscription.id, preserveSnooze = false)
             viewModelScope.launch {
                 ensureCalendarEvents(
                     fromEpochMillis = today.minusDays(30)
@@ -318,6 +409,7 @@ class DashboardViewModel(
         _operationError.value = null
         return try {
             subscriptionRepository.archiveSubscription(subscriptionId)
+            reminderManager.reschedule(subscriptionId, preserveSnooze = false)
             true
         } catch (exception: SQLiteException) {
             Log.e("SubMan", "Unable to archive subscription", exception)
@@ -334,11 +426,16 @@ class DashboardViewModel(
 class DashboardViewModelFactory(
     private val subscriptionRepository: SubscriptionRepository,
     private val settingsRepository: SettingsRepository,
+    private val reminderManager: ReminderManager,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(DashboardViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return DashboardViewModel(subscriptionRepository, settingsRepository) as T
+            return DashboardViewModel(
+                subscriptionRepository,
+                settingsRepository,
+                reminderManager,
+            ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

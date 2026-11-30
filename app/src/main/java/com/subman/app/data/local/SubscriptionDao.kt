@@ -65,6 +65,44 @@ interface SubscriptionDao {
     @Upsert
     suspend fun upsertReminderRule(rule: ReminderRuleEntity)
 
+    @Query("SELECT * FROM reminder_rules WHERE subscriptionId = :subscriptionId LIMIT 1")
+    fun observeReminderRule(subscriptionId: String): Flow<ReminderRuleEntity?>
+
+    @Query("SELECT * FROM reminder_rules WHERE subscriptionId = :subscriptionId LIMIT 1")
+    suspend fun findReminderRule(subscriptionId: String): ReminderRuleEntity?
+
+    @Query("SELECT * FROM reminder_rules")
+    suspend fun getReminderRules(): List<ReminderRuleEntity>
+
+    @Query(
+        """
+        SELECT subscriptions.id AS subscriptionId,
+               subscriptions.status AS subscriptionStatus,
+               services.name AS serviceName,
+               COALESCE(
+                   renewal_plans.plannedDateEpochMillis,
+                   subscriptions.nextRenewalDateEpochMillis
+               ) AS dueDateEpochMillis,
+               renewal_plans.decision AS renewalDecision,
+               COALESCE(renewal_plans.amountMinorUnits, plans.priceMinorUnits)
+                   AS expectedAmountMinorUnits,
+               COALESCE(renewal_plans.currencyCode, plans.currencyCode) AS currencyCode,
+               renewal_events.status AS renewalEventStatus
+        FROM subscriptions
+        INNER JOIN services ON services.id = subscriptions.serviceId
+        INNER JOIN plans ON plans.id = subscriptions.currentPlanId
+        LEFT JOIN renewal_plans ON renewal_plans.subscriptionId = subscriptions.id
+        LEFT JOIN renewal_events
+            ON renewal_events.subscriptionId = subscriptions.id
+            AND renewal_events.dueDateEpochMillis = COALESCE(
+                renewal_plans.plannedDateEpochMillis,
+                subscriptions.nextRenewalDateEpochMillis
+            )
+        WHERE subscriptions.id = :subscriptionId
+        """,
+    )
+    suspend fun findReminderTarget(subscriptionId: String): ReminderTargetRow?
+
     @Transaction
     suspend fun saveSubscription(
         service: ServiceEntity,
@@ -325,6 +363,17 @@ data class PlanRow(
     val currencyCode: String,
     val billingCycle: String,
     val validityDays: Int?,
+)
+
+data class ReminderTargetRow(
+    val subscriptionId: String,
+    val subscriptionStatus: String,
+    val serviceName: String,
+    val dueDateEpochMillis: Long?,
+    val renewalDecision: String?,
+    val expectedAmountMinorUnits: Long?,
+    val currencyCode: String?,
+    val renewalEventStatus: String?,
 )
 
 data class SubscriptionRow(

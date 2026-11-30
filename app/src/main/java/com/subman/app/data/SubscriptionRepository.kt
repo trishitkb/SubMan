@@ -39,6 +39,9 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
     fun observePlans(serviceId: String): Flow<List<PlanRow>> =
         subscriptionDao.observePlans(serviceId)
 
+    fun observeReminderRule(subscriptionId: String) =
+        subscriptionDao.observeReminderRule(subscriptionId)
+
     suspend fun saveSubscription(
         service: ServiceEntity,
         plan: PlanEntity,

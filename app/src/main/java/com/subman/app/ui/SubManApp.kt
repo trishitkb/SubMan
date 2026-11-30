@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +58,7 @@ fun SubManApp(
     var showSubscriptionEditor by remember { mutableStateOf(false) }
     var editingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     var planningSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
+    var reminderSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
@@ -123,6 +126,10 @@ fun SubManApp(
                         planningSubscription = subscription
                         viewModel.clearOperationError()
                     },
+                    onManageReminders = { subscription ->
+                        reminderSubscription = subscription
+                        viewModel.clearOperationError()
+                    },
                 )
             }
             composable("settings") {
@@ -145,6 +152,16 @@ fun SubManApp(
                 subscription = subscription,
                 onDismiss = {
                     planningSubscription = null
+                    viewModel.clearOperationError()
+                },
+            )
+        }
+        reminderSubscription?.let { subscription ->
+            ReminderSettingsDialog(
+                viewModel = viewModel,
+                subscription = subscription,
+                onDismiss = {
+                    reminderSubscription = null
                     viewModel.clearOperationError()
                 },
             )
@@ -247,11 +264,13 @@ private fun SettingsScreen(viewModel: DashboardViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Currency: $currencyCode")
         Text("Theme: ${theme.lowercase().replaceFirstChar { it.uppercase() }}")
+        ReminderPreferencesPanel(viewModel)
     }
 }

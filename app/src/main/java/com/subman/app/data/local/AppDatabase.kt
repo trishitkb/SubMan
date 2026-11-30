@@ -22,7 +22,7 @@ import com.subman.app.data.model.SubscriptionEntity
         PaymentRecordEntity::class,
         ReminderRuleEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -63,6 +63,25 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_renewal_plans_planId " +
                         "ON renewal_plans(planId)",
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE reminder_rules ADD COLUMN repeatDaily INTEGER NOT NULL DEFAULT 0",
+                )
+                database.execSQL(
+                    "ALTER TABLE reminder_rules ADD COLUMN nextTriggerEpochMillis INTEGER DEFAULT NULL",
+                )
+                database.execSQL(
+                    "ALTER TABLE reminder_rules ADD COLUMN snoozedUntilEpochMillis INTEGER DEFAULT NULL",
+                )
+                database.execSQL("DROP INDEX IF EXISTS index_reminder_rules_subscriptionId")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX index_reminder_rules_subscriptionId " +
+                        "ON reminder_rules(subscriptionId)",
                 )
             }
         }

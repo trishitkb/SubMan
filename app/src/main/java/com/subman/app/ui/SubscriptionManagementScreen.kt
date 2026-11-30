@@ -79,6 +79,7 @@ fun SubscriptionManagementScreen(
     viewModel: DashboardViewModel,
     onEdit: (SubscriptionRow) -> Unit,
     onPlanRenewal: (SubscriptionRow) -> Unit,
+    onManageReminders: (SubscriptionRow) -> Unit,
 ) {
     val subscriptions by viewModel.subscriptions.collectAsState()
     val currencyCode by viewModel.currencyCode.collectAsState()
@@ -223,6 +224,7 @@ fun SubscriptionManagementScreen(
                     currencyFormatter = currencyFormatter,
                     onEdit = { onEdit(subscription) },
                     onPlanRenewal = { onPlanRenewal(subscription) },
+                    onManageReminders = { onManageReminders(subscription) },
                     onArchive = {
                         viewModel.clearOperationError()
                         pendingArchive = subscription
@@ -280,6 +282,7 @@ private fun SubscriptionCard(
     currencyFormatter: NumberFormat,
     onEdit: () -> Unit,
     onPlanRenewal: () -> Unit,
+    onManageReminders: () -> Unit,
     onArchive: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -325,6 +328,11 @@ private fun SubscriptionCard(
                 }
                 TextButton(onClick = onPlanRenewal) {
                     Text("Plan renewal")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onManageReminders) {
+                    Text("Reminders")
                 }
                 if (!subscription.status.equals("ARCHIVED", ignoreCase = true)) {
                     TextButton(onClick = onArchive) {

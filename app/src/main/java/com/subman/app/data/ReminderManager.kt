@@ -101,6 +101,13 @@ class ReminderManager(
         }
     }
 
+    suspend fun cancelScheduledReminders() {
+        subscriptionDao.getReminderRules().forEach { rule ->
+            cancelAlarm(rule.subscriptionId)
+            notificationManager.cancel(notificationId(rule.subscriptionId))
+        }
+    }
+
     suspend fun onAlarm(subscriptionId: String, triggerAtEpochMillis: Long) {
         val rule = subscriptionDao.findReminderRule(subscriptionId) ?: return
         if (!rule.enabled || rule.nextTriggerEpochMillis != triggerAtEpochMillis) return

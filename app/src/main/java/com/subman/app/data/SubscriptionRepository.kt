@@ -4,6 +4,7 @@ import com.subman.app.data.local.SubscriptionDao
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
+import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
@@ -13,8 +14,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
     private val renewalGenerationLock = Mutex()
@@ -39,6 +42,71 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
         )
 
     fun observeSubscriptions() = subscriptionDao.observeSubscriptions()
+
+    suspend fun createBackup(settings: AppSettingsBackup): ByteArray =
+        AppBackupCodec.encode(subscriptionDao.getBackupSnapshot(settings))
+
+    suspend fun restoreBackup(bytes: ByteArray): AppSettingsBackup =
+        renewalGenerationLock.withLock {
+            val snapshot = AppBackupCodec.decode(bytes)
+            subscriptionDao.replaceAllData(snapshot)
+            snapshot.settings
+        }
+
+    suspend fun exportSubscriptionsCsv(): String =
+        SubscriptionCsvCodec.encode(subscriptionDao.observeSubscriptions().first())
+
+    suspend fun importSubscriptionsCsv(csv: String): Int =
+        renewalGenerationLock.withLock {
+            val imports = SubscriptionCsvCodec.decode(csv)
+            val now = System.currentTimeMillis()
+            val services = mutableListOf<ServiceEntity>()
+            val plans = mutableListOf<PlanEntity>()
+            val subscriptions = mutableListOf<SubscriptionEntity>()
+            imports.forEach { row ->
+                val serviceId = UUID.randomUUID().toString()
+                val planId = UUID.randomUUID().toString()
+                services += ServiceEntity(
+                    id = serviceId,
+                    name = row.serviceName,
+                    category = row.category,
+                    website = row.website,
+                    createdAtEpochMillis = now,
+                )
+                plans += PlanEntity(
+                    id = planId,
+                    serviceId = serviceId,
+                    name = row.planName?.takeIf(String::isNotBlank) ?: row.billingCycle,
+                    priceMinorUnits = row.amountMinorUnits,
+                    currencyCode = row.currencyCode,
+                    billingCycle = row.billingCycle,
+                    validityDays = row.validityDays,
+                    features = null,
+                )
+                subscriptions += SubscriptionEntity(
+                    id = UUID.randomUUID().toString(),
+                    serviceId = serviceId,
+                    currentPlanId = planId,
+                    status = row.status,
+                    startDateEpochMillis = row.startDateEpochMillis,
+                    nextRenewalDateEpochMillis = row.nextRenewalDateEpochMillis,
+                    autoRenew = row.autoRenew,
+                    notes = row.notes,
+                    createdAtEpochMillis = now,
+                )
+            }
+            subscriptionDao.importSubscriptions(services, plans, subscriptions)
+            imports.size
+        }
+
+    suspend fun upcomingRenewals(
+        fromEpochMillis: Long,
+        untilEpochMillis: Long,
+    ): List<UpcomingRenewalRow> =
+        subscriptionDao.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis).first()
+
+    suspend fun nextWidgetRenewal(fromEpochMillis: Long): UpcomingRenewalRow? =
+        subscriptionDao.getNextWidgetRenewal(fromEpochMillis)
 
     fun observePlans(serviceId: String): Flow<List<PlanRow>> =
         subscriptionDao.observePlans(serviceId)

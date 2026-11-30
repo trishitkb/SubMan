@@ -7,6 +7,7 @@ import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import com.subman.app.data.ReminderManager
 import com.subman.app.data.SubscriptionRepository
+import com.subman.app.data.NextRenewalWidgetProvider
 import com.subman.app.data.local.DatabaseProvider
 import com.subman.app.data.preferences.SettingsRepository
 import com.subman.app.ui.SubManApp
@@ -38,12 +39,13 @@ class MainActivity : ComponentActivity() {
                 SubManApp(dashboardViewModel)
             }
         }
+    }
 
-        override fun onResume() {
-            super.onResume()
-            lifecycleScope.launch {
-                reminderManager.rescheduleAll()
-            }
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            reminderManager.rescheduleAll()
         }
+        NextRenewalWidgetProvider.requestRefresh(applicationContext)
     }
 }

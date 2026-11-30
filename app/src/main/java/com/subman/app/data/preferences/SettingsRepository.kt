@@ -1,12 +1,14 @@
 package com.subman.app.data.preferences
 
 import android.content.Context
+import com.subman.app.data.AppSettingsBackup
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -82,6 +84,31 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDefaultRepeatDaily(enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[defaultRepeatDailyKey] = enabled
+        }
+    }
+
+    suspend fun backupSettings(): AppSettingsBackup {
+        val preferences = context.settingsDataStore.data.first()
+        return AppSettingsBackup(
+            currencyCode = preferences[currencyKey] ?: "INR",
+            theme = preferences[themeKey] ?: "LIGHT",
+            remindersEnabled = preferences[remindersEnabledKey] ?: false,
+            defaultReminderDays = preferences[defaultReminderDaysKey] ?: 3,
+            defaultReminderHour = preferences[defaultReminderHourKey] ?: 9,
+            defaultReminderMinute = preferences[defaultReminderMinuteKey] ?: 0,
+            defaultRepeatDaily = preferences[defaultRepeatDailyKey] ?: false,
+        )
+    }
+
+    suspend fun restoreSettings(settings: AppSettingsBackup) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[currencyKey] = settings.currencyCode
+            preferences[themeKey] = settings.theme
+            preferences[remindersEnabledKey] = settings.remindersEnabled
+            preferences[defaultReminderDaysKey] = settings.defaultReminderDays
+            preferences[defaultReminderHourKey] = settings.defaultReminderHour
+            preferences[defaultReminderMinuteKey] = settings.defaultReminderMinute
+            preferences[defaultRepeatDailyKey] = settings.defaultRepeatDaily
         }
     }
 }

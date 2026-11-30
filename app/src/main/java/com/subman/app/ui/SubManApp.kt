@@ -1,5 +1,12 @@
 package com.subman.app.ui
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +28,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -42,12 +54,19 @@ import com.subman.app.data.CurrencyTotal
 import com.subman.app.data.DashboardMetrics
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.UpcomingRenewalRow
+import com.subman.app.data.NextRenewalWidgetProvider
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Currency
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class AppDestination(
     val route: String,
@@ -66,6 +85,7 @@ private val destinations = listOf(
 fun SubManApp(
     viewModel: DashboardViewModel,
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     var showSubscriptionEditor by remember { mutableStateOf(false) }
     var editingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
@@ -73,6 +93,12 @@ fun SubManApp(
     var reminderSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+
+    LaunchedEffect(viewModel, context) {
+        viewModel.subscriptions.collect {
+            NextRenewalWidgetProvider.requestRefresh(context)
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -456,6 +482,84 @@ private fun SummaryCard(title: String, value: String) {
 private fun SettingsScreen(viewModel: DashboardViewModel) {
     val currencyCode by viewModel.currencyCode.collectAsState()
     val theme by viewModel.theme.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var transferFailed by remember { mutableStateOf(false) }
+    var confirmRestore by remember { mutableStateOf(false) }
+
+    fun launchTransfer(operation: suspend () -> String) {
+        scope.launch {
+            transferFailed = false
+            statusMessage = null
+            try {
+                statusMessage = operation()
+            } catch (exception: IOException) {
+                Log.e("SubMan", "File transfer failed", exception)
+                transferFailed = true
+                statusMessage = "Couldn't read or write the selected file."
+            } catch (exception: IllegalArgumentException) {
+                Log.e("SubMan", "Invalid import file", exception)
+                transferFailed = true
+                statusMessage = exception.message ?: "The selected file is invalid."
+            } catch (exception: android.database.sqlite.SQLiteException) {
+                Log.e("SubMan", "Database transfer failed", exception)
+                transferFailed = true
+                statusMessage = "Couldn't update subscription data."
+            } catch (exception: SecurityException) {
+                Log.e("SubMan", "File permission denied", exception)
+                transferFailed = true
+                statusMessage = "Permission to access the selected file was denied."
+            }
+        }
+    }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.com.subman.backup"),
+    ) { uri ->
+        if (uri != null) launchTransfer {
+            val backup = viewModel.createBackup()
+            writeDocument(context, uri, backup)
+            "Backup saved."
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) launchTransfer {
+            val bytes = readDocument(context, uri, maxBytes = 32 * 1024 * 1024)
+            viewModel.restoreBackup(bytes)
+            "Backup restored. Existing local data was replaced."
+        }
+    }
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri != null) launchTransfer {
+            val csv = viewModel.exportSubscriptionsCsv()
+            writeDocument(context, uri, csv.toByteArray(Charsets.UTF_8))
+            "Subscriptions exported to CSV."
+        }
+    }
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) launchTransfer {
+            val bytes = readDocument(context, uri, maxBytes = 16 * 1024 * 1024)
+            val csv = bytes.toString(Charsets.UTF_8)
+            val count = viewModel.importSubscriptionsCsv(csv)
+            "Imported $count subscription${if (count == 1) "" else "s"}."
+        }
+    }
+    val calendarExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/calendar"),
+    ) { uri ->
+        if (uri != null) launchTransfer {
+            val calendar = viewModel.exportCalendarIcs()
+            writeDocument(context, uri, calendar.toByteArray(Charsets.UTF_8))
+            "Calendar exported as an iCalendar file."
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -468,5 +572,125 @@ private fun SettingsScreen(viewModel: DashboardViewModel) {
         Text("Currency: $currencyCode")
         Text("Theme: ${theme.lowercase().replaceFirstChar { it.uppercase() }}")
         ReminderPreferencesPanel(viewModel)
+        Text("Backup and portability", style = MaterialTheme.typography.titleLarge)
+        Button(
+            onClick = { backupLauncher.launch("subman-backup.subman") },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Create full backup")
+        }
+        Button(
+            onClick = { confirmRestore = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Restore full backup")
+        }
+        Button(
+            onClick = { csvExportLauncher.launch("subman-subscriptions.csv") },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Export subscriptions to CSV")
+        }
+        Button(
+            onClick = {
+                csvImportLauncher.launch(
+                    arrayOf("text/csv", "text/comma-separated-values", "application/vnd.ms-excel"),
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Import subscriptions from CSV")
+        }
+        Text(
+            "CSV files use SubMan's column headers, decimal amounts, and ISO-formatted dates.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(
+            onClick = { calendarExportLauncher.launch("subman-renewals.ics") },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Export renewals to calendar")
+        }
+        Button(
+            onClick = {
+                val pinned = AppWidgetManager.getInstance(context).requestPinAppWidget(
+                    ComponentName(context, NextRenewalWidgetProvider::class.java),
+                    null,
+                    null,
+                )
+                statusMessage = if (pinned) {
+                    "Confirm the widget request in your launcher."
+                } else {
+                    "Your launcher doesn't support adding widgets from the app. Use its widget picker."
+                }
+                transferFailed = !pinned
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Add next-renewal widget")
+        }
+        statusMessage?.let { message ->
+            Text(
+                message,
+                color = if (transferFailed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("Replace local data?") },
+            text = {
+                Text(
+                    "Restoring replaces all subscriptions, renewal plans, payment history, " +
+                        "reminders, and preferences with the contents of the selected backup.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRestore = false
+                        restoreLauncher.launch(arrayOf("*/*"))
+                    },
+                ) {
+                    Text("Choose backup")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestore = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
+
+private suspend fun writeDocument(context: Context, uri: Uri, bytes: ByteArray) {
+    withContext(Dispatchers.IO) {
+        val output = context.contentResolver.openOutputStream(uri)
+            ?: throw IOException("Couldn't open the selected destination.")
+        output.use { it.write(bytes) }
+    }
+}
+
+private suspend fun readDocument(context: Context, uri: Uri, maxBytes: Int): ByteArray =
+    withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("Couldn't open the selected file.")
+        input.use { stream ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > maxBytes) throw IOException("The selected file is too large.")
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+    }

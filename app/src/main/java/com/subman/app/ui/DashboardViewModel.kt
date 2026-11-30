@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.subman.app.data.RenewalEventGenerator
 import com.subman.app.data.ReminderManager
 import com.subman.app.data.SubscriptionRepository
+import com.subman.app.data.CalendarExportEvent
+import com.subman.app.data.IcsCalendarExporter
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
@@ -26,12 +28,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
 class DashboardViewModel(
-    subscriptionRepository: SubscriptionRepository,
-    settingsRepository: SettingsRepository,
+    private val subscriptionRepository: SubscriptionRepository,
+    private val settingsRepository: SettingsRepository,
     private val reminderManager: ReminderManager,
 ) : ViewModel() {
     private val today = LocalDate.now()
@@ -105,6 +108,67 @@ class DashboardViewModel(
         subscriptionRepository.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis)
 
     fun observePlans(serviceId: String) = subscriptionRepository.observePlans(serviceId)
+
+    suspend fun createBackup(): ByteArray =
+        subscriptionRepository.createBackup(settingsRepository.backupSettings())
+
+    suspend fun restoreBackup(bytes: ByteArray) {
+        reminderManager.cancelScheduledReminders()
+        try {
+            val settings = subscriptionRepository.restoreBackup(bytes)
+            settingsRepository.restoreSettings(settings)
+        } finally {
+            reminderManager.rescheduleAll()
+        }
+        ensureCalendarEvents(
+            fromEpochMillis = todayStart,
+            untilEpochMillis = today.plusMonths(13)
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli(),
+        )
+    }
+
+    suspend fun exportSubscriptionsCsv(): String =
+        subscriptionRepository.exportSubscriptionsCsv()
+
+    suspend fun importSubscriptionsCsv(csv: String): Int {
+        val importedCount = subscriptionRepository.importSubscriptionsCsv(csv)
+        if (importedCount > 0) {
+            reminderManager.rescheduleAll()
+            ensureCalendarEvents(
+                fromEpochMillis = todayStart,
+                untilEpochMillis = today.plusMonths(13)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli(),
+            )
+        }
+        return importedCount
+    }
+
+    suspend fun exportCalendarIcs(): String {
+        val zone = ZoneId.systemDefault()
+        val fromDate = LocalDate.now(zone)
+        val untilDate = fromDate.plusMonths(13)
+        val fromEpochMillis = fromDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val untilEpochMillis = untilDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        subscriptionRepository.ensureRenewalEvents(fromEpochMillis, untilEpochMillis)
+        val events = subscriptionRepository
+            .upcomingRenewals(fromEpochMillis, untilEpochMillis)
+            .map {
+                CalendarExportEvent(
+                    id = it.id,
+                    serviceName = it.serviceName,
+                    dueDateEpochMillis = it.dueDateEpochMillis,
+                    amountMinorUnits = it.expectedAmountMinorUnits,
+                    currencyCode = it.currencyCode,
+                    status = it.status,
+                    decision = it.renewalDecision,
+                )
+            }
+        return IcsCalendarExporter.export(events, zone, Instant.now())
+    }
 
     fun observeReminderRule(subscriptionId: String) =
         subscriptionRepository.observeReminderRule(subscriptionId)

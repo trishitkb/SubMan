@@ -6,6 +6,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.OnConflictStrategy
+import com.subman.app.data.AppBackupSnapshot
+import com.subman.app.data.AppSettingsBackup
 import com.subman.app.data.model.PaymentRecordEntity
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.ReminderRuleEntity
@@ -64,6 +66,111 @@ interface SubscriptionDao {
 
     @Upsert
     suspend fun upsertReminderRule(rule: ReminderRuleEntity)
+
+    @Insert
+    suspend fun insertServices(services: List<ServiceEntity>)
+
+    @Insert
+    suspend fun insertPlans(plans: List<PlanEntity>)
+
+    @Insert
+    suspend fun insertSubscriptions(subscriptions: List<SubscriptionEntity>)
+
+    @Insert
+    suspend fun insertRenewalPlans(plans: List<RenewalPlanEntity>)
+
+    @Insert
+    suspend fun insertRenewalEvents(events: List<RenewalEventEntity>)
+
+    @Insert
+    suspend fun insertPaymentRecords(payments: List<PaymentRecordEntity>)
+
+    @Insert
+    suspend fun insertReminderRules(rules: List<ReminderRuleEntity>)
+
+    @Query("SELECT * FROM services")
+    suspend fun getAllServices(): List<ServiceEntity>
+
+    @Query("SELECT * FROM plans")
+    suspend fun getAllPlans(): List<PlanEntity>
+
+    @Query("SELECT * FROM subscriptions")
+    suspend fun getAllSubscriptions(): List<SubscriptionEntity>
+
+    @Query("SELECT * FROM renewal_plans")
+    suspend fun getAllRenewalPlans(): List<RenewalPlanEntity>
+
+    @Query("SELECT * FROM renewal_events")
+    suspend fun getAllRenewalEvents(): List<RenewalEventEntity>
+
+    @Query("SELECT * FROM payment_records")
+    suspend fun getAllPaymentRecords(): List<PaymentRecordEntity>
+
+    @Query("SELECT * FROM reminder_rules")
+    suspend fun getAllReminderRules(): List<ReminderRuleEntity>
+
+    @Transaction
+    suspend fun getBackupSnapshot(settings: AppSettingsBackup): AppBackupSnapshot =
+        AppBackupSnapshot(
+            services = getAllServices(),
+            plans = getAllPlans(),
+            subscriptions = getAllSubscriptions(),
+            renewalPlans = getAllRenewalPlans(),
+            renewalEvents = getAllRenewalEvents(),
+            paymentRecords = getAllPaymentRecords(),
+            reminderRules = getAllReminderRules(),
+            settings = settings,
+        )
+
+    @Query("DELETE FROM payment_records")
+    suspend fun deleteAllPaymentRecords()
+
+    @Query("DELETE FROM renewal_events")
+    suspend fun deleteAllRenewalEvents()
+
+    @Query("DELETE FROM renewal_plans")
+    suspend fun deleteAllRenewalPlans()
+
+    @Query("DELETE FROM reminder_rules")
+    suspend fun deleteAllReminderRules()
+
+    @Query("DELETE FROM subscriptions")
+    suspend fun deleteAllSubscriptions()
+
+    @Query("DELETE FROM plans")
+    suspend fun deleteAllPlans()
+
+    @Query("DELETE FROM services")
+    suspend fun deleteAllServices()
+
+    @Transaction
+    suspend fun replaceAllData(snapshot: AppBackupSnapshot) {
+        deleteAllPaymentRecords()
+        deleteAllRenewalEvents()
+        deleteAllRenewalPlans()
+        deleteAllReminderRules()
+        deleteAllSubscriptions()
+        deleteAllPlans()
+        deleteAllServices()
+        insertServices(snapshot.services)
+        insertPlans(snapshot.plans)
+        insertSubscriptions(snapshot.subscriptions)
+        insertRenewalPlans(snapshot.renewalPlans)
+        insertRenewalEvents(snapshot.renewalEvents)
+        insertPaymentRecords(snapshot.paymentRecords)
+        insertReminderRules(snapshot.reminderRules)
+    }
+
+    @Transaction
+    suspend fun importSubscriptions(
+        services: List<ServiceEntity>,
+        plans: List<PlanEntity>,
+        subscriptions: List<SubscriptionEntity>,
+    ) {
+        insertServices(services)
+        insertPlans(plans)
+        insertSubscriptions(subscriptions)
+    }
 
     @Query("SELECT * FROM reminder_rules WHERE subscriptionId = :subscriptionId LIMIT 1")
     fun observeReminderRule(subscriptionId: String): Flow<ReminderRuleEntity?>
@@ -203,6 +310,28 @@ interface SubscriptionDao {
         fromEpochMillis: Long,
         untilEpochMillis: Long,
     ): Flow<List<UpcomingRenewalRow>>
+
+    @Query(
+        """
+        SELECT renewal_events.id AS id,
+               renewal_events.subscriptionId AS subscriptionId,
+               renewal_events.dueDateEpochMillis AS dueDateEpochMillis,
+               renewal_events.expectedAmountMinorUnits AS expectedAmountMinorUnits,
+               renewal_events.currencyCode AS currencyCode,
+               renewal_events.status AS status,
+               renewal_events.renewalDecision AS renewalDecision,
+               services.name AS serviceName
+        FROM renewal_events
+        INNER JOIN subscriptions ON subscriptions.id = renewal_events.subscriptionId
+        INNER JOIN services ON services.id = subscriptions.serviceId
+        WHERE renewal_events.dueDateEpochMillis >= :fromEpochMillis
+          AND renewal_events.status IN ('UPCOMING', 'PLANNED', 'DUE', 'OVERDUE')
+          AND subscriptions.status IN ('ACTIVE', 'PLANNED')
+        ORDER BY renewal_events.dueDateEpochMillis
+        LIMIT 1
+        """,
+    )
+    suspend fun getNextWidgetRenewal(fromEpochMillis: Long): UpcomingRenewalRow?
 
     @Query(
         """

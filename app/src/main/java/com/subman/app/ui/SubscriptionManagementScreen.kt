@@ -30,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -544,7 +545,7 @@ fun SubscriptionEditorDialog(
 }
 
 @Composable
-private fun SelectionField(
+internal fun SelectionField(
     label: String,
     selected: String,
     options: List<String>,

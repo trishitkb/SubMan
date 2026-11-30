@@ -3,6 +3,7 @@ package com.subman.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -18,6 +20,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +37,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.subman.app.data.local.SubscriptionRow
+import com.subman.app.data.CategorySpend
+import com.subman.app.data.CurrencyTotal
+import com.subman.app.data.DashboardMetrics
+import com.subman.app.data.local.ActualSpendingRow
+import com.subman.app.data.local.UpcomingRenewalRow
+import java.math.BigDecimal
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Currency
 import java.util.Locale
 
 private data class AppDestination(
@@ -171,13 +183,33 @@ fun SubManApp(
 
 @Composable
 private fun OverviewScreen(viewModel: DashboardViewModel) {
-    val activeCount by viewModel.activeSubscriptionCount.collectAsState()
-    val upcomingRenewals by viewModel.upcomingRenewals.collectAsState()
-    val currencyCode by viewModel.currencyCode.collectAsState()
-    val upcomingTotal = upcomingRenewals.sumOf { it.expectedAmountMinorUnits } / 100.0
-    val currencyFormatter = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
-        currency = java.util.Currency.getInstance(currencyCode)
+    val subscriptions by viewModel.subscriptions.collectAsState()
+    val actualSpending by viewModel.actualSpending.collectAsState()
+    val selectedForecastMonths = remember { mutableStateOf(3) }
+    val today = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    val fromEpochMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val forecastUntil = today.plusMonths(selectedForecastMonths.value.toLong())
+    val forecastUntilEpochMillis = forecastUntil.atStartOfDay(zone).toInstant().toEpochMilli()
+    val forecastFlow = remember(fromEpochMillis, forecastUntilEpochMillis) {
+        viewModel.observeUpcomingRenewals(fromEpochMillis, forecastUntilEpochMillis)
     }
+    val forecastEvents by forecastFlow.collectAsState(initial = emptyList())
+    val spendingSummary = remember(subscriptions) {
+        DashboardMetrics.summarize(subscriptions)
+    }
+
+    LaunchedEffect(fromEpochMillis, forecastUntilEpochMillis) {
+        viewModel.ensureCalendarEvents(fromEpochMillis, forecastUntilEpochMillis)
+    }
+    val nextSevenDays = today.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
+    val nextThirtyDays = today.plusDays(30).atStartOfDay(zone).toInstant().toEpochMilli()
+    val nextSevenDayRenewals = forecastEvents.filter {
+        it.dueDateEpochMillis < nextSevenDays
+    }
+    val nextSevenDayTotals = expectedTotals(nextSevenDayRenewals, nextSevenDays)
+    val nextThirtyDayTotals = expectedTotals(forecastEvents, nextThirtyDays)
+    val forecastTotals = expectedTotals(forecastEvents, forecastUntilEpochMillis)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -197,19 +229,118 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
         item {
             SummaryCard(
                 title = "Active subscriptions",
-                value = activeCount.toString(),
+                value = spendingSummary.activeSubscriptionCount.toString(),
             )
         }
         item {
             SummaryCard(
-                title = "Expected in the next 7 days",
-                value = currencyFormatter.format(upcomingTotal),
+                title = "Planned subscriptions",
+                value = spendingSummary.plannedSubscriptionCount.toString(),
             )
+        }
+        item {
+            SummaryCard(
+                title = "Monthly equivalent · active",
+                value = formatTotals(spendingSummary.monthlyByCurrency, "No estimable spend"),
+            )
+        }
+        item {
+            SummaryCard(
+                title = "Annual estimate · active",
+                value = formatTotals(spendingSummary.annualByCurrency, "No estimable spend"),
+            )
+        }
+        item {
+            SummaryCard(
+                title = "Monthly equivalent · planned",
+                value = formatTotals(
+                    spendingSummary.plannedMonthlyByCurrency,
+                    "No planned subscriptions",
+                ),
+            )
+        }
+        item {
+            SummaryCard(
+                title = "Monthly equivalent · next active plans",
+                value = formatTotals(
+                    spendingSummary.nextPlanMonthlyByCurrency,
+                    "No estimable next-plan spend",
+                ),
+            )
+        }
+        item {
+            Text("Confirmed payments", style = MaterialTheme.typography.titleLarge)
+        }
+        if (actualSpending.isEmpty()) {
+            item {
+                Text(
+                    "No confirmed payments recorded yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(actualSpending, key = { it.currencyCode }) { total ->
+                ActualSpendingCard(total)
+            }
+        }
+        item {
+            Text("Upcoming costs", style = MaterialTheme.typography.titleLarge)
+        }
+        item {
+            SummaryCard("Next 7 days", formatTotals(nextSevenDayTotals, "No expected cost"))
+        }
+        item {
+            SummaryCard("Next 30 days", formatTotals(nextThirtyDayTotals, "No expected cost"))
+        }
+        item {
+            Text("Future spending forecast", style = MaterialTheme.typography.titleLarge)
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3, 6, 12).forEach { months ->
+                        FilterChip(
+                            selected = selectedForecastMonths.value == months,
+                            onClick = { selectedForecastMonths.value = months },
+                            label = { Text("$months months") },
+                        )
+                    }
+                }
+                SummaryCard(
+                    title = "Expected over the next ${selectedForecastMonths.value} months",
+                    value = formatTotals(forecastTotals, "No expected cost"),
+                )
+                Text(
+                    "Uses scheduled renewal dates and planned prices. Undecided amounts are excluded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        item {
+            Text("Monthly spending by category", style = MaterialTheme.typography.titleLarge)
+        }
+        if (spendingSummary.categories.isEmpty()) {
+            item {
+                Text(
+                    "No recurring costs can be estimated for active subscriptions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(
+                spendingSummary.categories,
+                key = { "${it.category}:${it.currencyCode}" },
+            ) { category ->
+                CategorySpendingCard(category)
+            }
         }
         item {
             Text("Upcoming renewals", style = MaterialTheme.typography.titleLarge)
         }
-        if (upcomingRenewals.isEmpty()) {
+        if (nextSevenDayRenewals.isEmpty()) {
             item {
                 Text(
                     "No renewals due in the next 7 days.",
@@ -218,7 +349,7 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                 )
             }
         } else {
-            items(upcomingRenewals, key = { it.id }) { renewal ->
+            items(nextSevenDayRenewals, key = { it.id }) { renewal ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -230,8 +361,9 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                                 (if (renewal.renewalDecision == "DECIDE_LATER") {
                                     "Decide later"
                                 } else {
-                                    currencyFormatter.format(
-                                        renewal.expectedAmountMinorUnits / 100.0,
+                                    formatAmount(
+                                        renewal.expectedAmountMinorUnits,
+                                        renewal.currencyCode,
                                     )
                                 }),
                             style = MaterialTheme.typography.bodyMedium,
@@ -241,6 +373,70 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun ActualSpendingCard(total: ActualSpendingRow) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "${total.paymentCount} confirmed payment${if (total.paymentCount == 1L) "" else "s"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                formatAmount(total.amountMinorUnits, total.currencyCode),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategorySpendingCard(category: CategorySpend) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(category.category, style = MaterialTheme.typography.titleMedium)
+            Text(
+                formatAmount(category.amountMinorUnits, category.currencyCode),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+}
+
+private fun expectedTotals(
+    events: List<UpcomingRenewalRow>,
+    untilEpochMillis: Long,
+): List<CurrencyTotal> =
+    events.filter {
+        it.dueDateEpochMillis < untilEpochMillis && it.renewalDecision != "DECIDE_LATER"
+    }
+        .groupBy(UpcomingRenewalRow::currencyCode)
+        .map { (currencyCode, groupedEvents) ->
+            CurrencyTotal(
+                currencyCode,
+                groupedEvents.sumOf { it.expectedAmountMinorUnits },
+            )
+        }
+        .filter { it.amountMinorUnits != 0L }
+        .sortedBy(CurrencyTotal::currencyCode)
+
+private fun formatTotals(totals: List<CurrencyTotal>, emptyLabel: String): String =
+    totals.takeIf { it.isNotEmpty() }?.joinToString(" + ") {
+        formatAmount(it.amountMinorUnits, it.currencyCode)
+    } ?: emptyLabel
+
+private fun formatAmount(amountMinorUnits: Long, currencyCode: String): String {
+    val formatter = NumberFormat.getCurrencyInstance(Locale.getDefault()).apply {
+        currency = Currency.getInstance(currencyCode)
+    }
+    return formatter.format(BigDecimal.valueOf(amountMinorUnits, 2))
 }
 
 @Composable

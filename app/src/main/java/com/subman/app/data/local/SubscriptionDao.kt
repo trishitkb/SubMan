@@ -176,6 +176,18 @@ interface SubscriptionDao {
 
     @Query(
         """
+        SELECT currencyCode,
+               SUM(amountMinorUnits) AS amountMinorUnits,
+               COUNT(*) AS paymentCount
+        FROM payment_records
+        GROUP BY currencyCode
+        ORDER BY currencyCode
+        """,
+    )
+    fun observeActualSpending(): Flow<List<ActualSpendingRow>>
+
+    @Query(
+        """
         SELECT renewal_events.*, services.name AS serviceName
         FROM renewal_events
         INNER JOIN subscriptions ON subscriptions.id = renewal_events.subscriptionId
@@ -322,6 +334,12 @@ data class UpcomingRenewalRow(
     val status: String,
     val renewalDecision: String?,
     val serviceName: String,
+)
+
+data class ActualSpendingRow(
+    val currencyCode: String,
+    val amountMinorUnits: Long,
+    val paymentCount: Long,
 )
 
 data class CalendarRenewalRow(

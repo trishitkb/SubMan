@@ -8,10 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.subman.app.data.RenewalEventGenerator
 import com.subman.app.data.ReminderManager
 import com.subman.app.data.SubscriptionRepository
+import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
 import com.subman.app.data.local.SubscriptionRow
-import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
@@ -36,10 +36,6 @@ class DashboardViewModel(
 ) : ViewModel() {
     private val today = LocalDate.now()
     private val todayStart = today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    private val nextWeekStart = today.plusDays(7)
-        .atStartOfDay(ZoneId.systemDefault())
-        .toInstant()
-        .toEpochMilli()
     private val _operationError = MutableStateFlow<String?>(null)
     val operationError = _operationError.asStateFlow()
     private val _calendarError = MutableStateFlow<String?>(null)
@@ -60,18 +56,12 @@ class DashboardViewModel(
         }
     }
 
-    val activeSubscriptionCount: StateFlow<Int> =
-        subscriptionRepository.observeActiveSubscriptionCount()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
-
-    val upcomingRenewals: StateFlow<List<UpcomingRenewalRow>> =
-        subscriptionRepository.observeUpcomingRenewals(
-            fromEpochMillis = todayStart,
-            untilEpochMillis = nextWeekStart,
-        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     val subscriptions: StateFlow<List<SubscriptionRow>> =
         subscriptionRepository.observeSubscriptions()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val actualSpending: StateFlow<List<ActualSpendingRow>> =
+        subscriptionRepository.observeActualSpending()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val currencyCode: StateFlow<String> =
@@ -110,6 +100,9 @@ class DashboardViewModel(
         untilEpochMillis = untilEpochMillis,
         todayStartEpochMillis = todayStart,
     )
+
+    fun observeUpcomingRenewals(fromEpochMillis: Long, untilEpochMillis: Long) =
+        subscriptionRepository.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis)
 
     fun observePlans(serviceId: String) = subscriptionRepository.observePlans(serviceId)
 

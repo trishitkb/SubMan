@@ -50,7 +50,10 @@ fun ReminderSettingsDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val savedRule by viewModel.observeReminderRule(subscription.id).collectAsState(initial = null)
+    val reminderRuleFlow = remember(subscription.id) {
+        viewModel.observeReminderRule(subscription.id)
+    }
+    val savedRule by reminderRuleFlow.collectAsState(initial = null)
     val remindersEnabled by viewModel.remindersEnabled.collectAsState()
     val defaultDays by viewModel.defaultReminderDays.collectAsState()
     val defaultHour by viewModel.defaultReminderHour.collectAsState()

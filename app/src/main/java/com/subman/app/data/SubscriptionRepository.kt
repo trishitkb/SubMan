@@ -1,6 +1,7 @@
 package com.subman.app.data
 
 import com.subman.app.data.local.SubscriptionDao
+import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
 import com.subman.app.data.model.PlanEntity
@@ -22,6 +23,9 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
 
     fun observeUpcomingRenewals(fromEpochMillis: Long, untilEpochMillis: Long) =
         subscriptionDao.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis)
+
+    fun observeActualSpending(): Flow<List<ActualSpendingRow>> =
+        subscriptionDao.observeActualSpending()
 
     fun observeCalendarEvents(
         fromEpochMillis: Long,

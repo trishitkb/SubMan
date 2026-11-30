@@ -2,7 +2,6 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FFFFFFFF"
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical"
@@ -14,7 +13,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Next renewal"
+        android:text="@string/widget_next_renewal_title"
         android:textColor="#FF202124"
         android:textSize="18sp"
         android:textStyle="bold" />

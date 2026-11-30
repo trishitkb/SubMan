@@ -1,3 +1,4 @@
 <resources>
     <string name="widget_next_renewal_description">Show the next subscription renewal</string>
+    <string name="widget_next_renewal_title">Next renewal</string>
 </resources>

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.subman.app.data.SubscriptionRepository
+import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.model.PlanEntity
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -33,6 +35,23 @@ class DashboardViewModel(
         .toEpochMilli()
     private val _operationError = MutableStateFlow<String?>(null)
     val operationError = _operationError.asStateFlow()
+    private val _calendarError = MutableStateFlow<String?>(null)
+    val calendarError = _calendarError.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            ensureCalendarEvents(
+                fromEpochMillis = today.minusDays(30)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli(),
+                untilEpochMillis = today.plusMonths(13)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli(),
+            )
+        }
+    }
 
     val activeSubscriptionCount: StateFlow<Int> =
         subscriptionRepository.observeActiveSubscriptionCount()
@@ -55,6 +74,29 @@ class DashboardViewModel(
     val theme: StateFlow<String> =
         settingsRepository.theme
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "LIGHT")
+
+    fun observeCalendarEvents(
+        fromEpochMillis: Long,
+        untilEpochMillis: Long,
+    ) = subscriptionRepository.observeCalendarEvents(
+        fromEpochMillis = fromEpochMillis,
+        untilEpochMillis = untilEpochMillis,
+        todayStartEpochMillis = todayStart,
+    )
+
+    suspend fun ensureCalendarEvents(fromEpochMillis: Long, untilEpochMillis: Long) {
+        _calendarError.value = null
+        try {
+            subscriptionRepository.ensureRenewalEvents(fromEpochMillis, untilEpochMillis)
+        } catch (exception: SQLiteException) {
+            Log.e("SubMan", "Unable to generate renewal events", exception)
+            _calendarError.value = "Couldn't load renewal events. Please try again."
+        }
+    }
+
+    fun clearCalendarError() {
+        _calendarError.value = null
+    }
 
     suspend fun saveSubscription(
         existing: SubscriptionRow?,
@@ -106,7 +148,24 @@ class DashboardViewModel(
         )
 
         return try {
-            subscriptionRepository.saveSubscription(service, plan, subscription)
+            subscriptionRepository.saveSubscription(
+                service = service,
+                plan = plan,
+                subscription = subscription,
+                fromEpochMillis = todayStart,
+            )
+            viewModelScope.launch {
+                ensureCalendarEvents(
+                    fromEpochMillis = today.minusDays(30)
+                        .atStartOfDay(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli(),
+                    untilEpochMillis = today.plusMonths(13)
+                        .atStartOfDay(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli(),
+                )
+            }
             true
         } catch (exception: SQLiteException) {
             Log.e("SubMan", "Unable to save subscription", exception)

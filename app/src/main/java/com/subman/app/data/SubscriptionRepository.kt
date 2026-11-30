@@ -1,15 +1,35 @@
 package com.subman.app.data
 
 import com.subman.app.data.local.SubscriptionDao
+import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionEntity
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
+    private val renewalGenerationLock = Mutex()
+
     fun observeActiveSubscriptionCount() = subscriptionDao.observeSubscriptionCount("ACTIVE")
 
     fun observeUpcomingRenewals(fromEpochMillis: Long, untilEpochMillis: Long) =
         subscriptionDao.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis)
+
+    fun observeCalendarEvents(
+        fromEpochMillis: Long,
+        untilEpochMillis: Long,
+        todayStartEpochMillis: Long,
+    ): Flow<List<CalendarRenewalRow>> =
+        subscriptionDao.observeCalendarEvents(
+            fromEpochMillis,
+            untilEpochMillis,
+            todayStartEpochMillis,
+        )
 
     fun observeSubscriptions() = subscriptionDao.observeSubscriptions()
 
@@ -17,7 +37,23 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
         service: ServiceEntity,
         plan: PlanEntity,
         subscription: SubscriptionEntity,
-    ) = subscriptionDao.saveSubscription(service, plan, subscription)
+        fromEpochMillis: Long,
+    ) = renewalGenerationLock.withLock {
+        subscriptionDao.saveSubscription(service, plan, subscription, fromEpochMillis)
+    }
+
+    suspend fun ensureRenewalEvents(fromEpochMillis: Long, untilEpochMillis: Long) =
+        renewalGenerationLock.withLock {
+            val zone = ZoneId.systemDefault()
+            val fromDate = Instant.ofEpochMilli(fromEpochMillis).atZone(zone).toLocalDate()
+            val untilDate = Instant.ofEpochMilli(untilEpochMillis).atZone(zone).toLocalDate()
+            val today = LocalDate.now(zone)
+            val events = subscriptionDao.getRenewalSeeds().flatMap { seed ->
+                RenewalEventGenerator.generate(seed, fromDate, untilDate, today)
+            }
+            val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+            subscriptionDao.saveGeneratedRenewalEvents(events, todayStart)
+        }
 
     suspend fun archiveSubscription(subscriptionId: String) {
         subscriptionDao.updateSubscriptionStatus(subscriptionId, "ARCHIVED")

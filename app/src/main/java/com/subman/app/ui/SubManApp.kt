@@ -108,10 +108,7 @@ fun SubManApp(
                 OverviewScreen(viewModel)
             }
             composable("calendar") {
-                PlaceholderScreen(
-                    title = "Calendar",
-                    message = "Renewal planning will appear here once subscriptions are added.",
-                )
+                CalendarScreen(viewModel)
             }
             composable("subscriptions") {
                 SubscriptionManagementScreen(
@@ -127,7 +124,6 @@ fun SubManApp(
                 SettingsScreen(viewModel)
             }
         }
-
         if (showSubscriptionEditor) {
             SubscriptionEditorDialog(
                 viewModel = viewModel,
@@ -236,18 +232,5 @@ private fun SettingsScreen(viewModel: DashboardViewModel) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Currency: $currencyCode")
         Text("Theme: ${theme.lowercase().replaceFirstChar { it.uppercase() }}")
-    }
-}
-
-@Composable
-private fun PlaceholderScreen(title: String, message: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        Text(message, style = MaterialTheme.typography.bodyLarge)
     }
 }

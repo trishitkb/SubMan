@@ -10,6 +10,7 @@ import com.subman.app.data.model.PaymentRecordEntity
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.ReminderRuleEntity
 import com.subman.app.data.model.RenewalEventEntity
+import com.subman.app.data.model.RenewalPlanEntity
 import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionEntity
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +29,9 @@ interface SubscriptionDao {
     @Upsert
     suspend fun upsertRenewalEvent(event: RenewalEventEntity)
 
+    @Upsert
+    suspend fun upsertRenewalPlan(plan: RenewalPlanEntity)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertGeneratedRenewalEvents(events: List<RenewalEventEntity>)
 
@@ -36,7 +40,7 @@ interface SubscriptionDao {
         UPDATE renewal_events
         SET status = 'OVERDUE'
         WHERE dueDateEpochMillis < :todayStartEpochMillis
-          AND status IN ('UPCOMING', 'DUE')
+          AND status IN ('UPCOMING', 'PLANNED', 'DUE')
           AND EXISTS (
             SELECT 1 FROM subscriptions
             WHERE subscriptions.id = renewal_events.subscriptionId
@@ -74,6 +78,25 @@ interface SubscriptionDao {
         upsertSubscription(subscription)
     }
 
+    @Transaction
+    suspend fun saveRenewalPlan(
+        customPlan: PlanEntity?,
+        renewalPlan: RenewalPlanEntity,
+        event: RenewalEventEntity,
+        fromEpochMillis: Long,
+    ) {
+        deleteFutureUnconfirmedEvents(renewalPlan.subscriptionId, fromEpochMillis)
+        if (customPlan != null) upsertPlan(customPlan)
+        upsertRenewalPlan(renewalPlan)
+        upsertRenewalEvent(event)
+        if (renewalPlan.decision == "DISCONTINUE") {
+            deleteUnconfirmedEventsAfter(
+                renewalPlan.subscriptionId,
+                renewalPlan.plannedDateEpochMillis,
+            )
+        }
+    }
+
     @Query(
         """
         DELETE FROM renewal_events
@@ -84,8 +107,31 @@ interface SubscriptionDao {
     )
     suspend fun deleteFutureUnconfirmedEvents(subscriptionId: String, fromEpochMillis: Long)
 
+    @Query(
+        """
+        DELETE FROM renewal_events
+        WHERE subscriptionId = :subscriptionId
+          AND dueDateEpochMillis > :afterEpochMillis
+          AND status IN ('UPCOMING', 'PLANNED')
+        """,
+    )
+    suspend fun deleteUnconfirmedEventsAfter(subscriptionId: String, afterEpochMillis: Long)
+
     @Query("UPDATE subscriptions SET status = :status WHERE id = :subscriptionId")
     suspend fun updateSubscriptionStatus(subscriptionId: String, status: String)
+
+    @Query(
+        """
+        SELECT status FROM renewal_events
+        WHERE subscriptionId = :subscriptionId
+          AND dueDateEpochMillis = :dueDateEpochMillis
+        LIMIT 1
+        """,
+    )
+    suspend fun findRenewalEventStatus(
+        subscriptionId: String,
+        dueDateEpochMillis: Long,
+    ): String?
 
     @Query("SELECT COUNT(*) FROM subscriptions WHERE status = :status")
     fun observeSubscriptionCount(status: String): Flow<Int>
@@ -143,20 +189,51 @@ interface SubscriptionDao {
         """
         SELECT subscriptions.id AS subscriptionId,
                subscriptions.status AS subscriptionStatus,
-               subscriptions.nextRenewalDateEpochMillis AS nextRenewalDateEpochMillis,
+               COALESCE(
+                   renewal_plans.plannedDateEpochMillis,
+                   subscriptions.nextRenewalDateEpochMillis
+               ) AS nextRenewalDateEpochMillis,
                services.name AS serviceName,
                plans.priceMinorUnits AS amountMinorUnits,
                plans.currencyCode AS currencyCode,
                plans.billingCycle AS billingCycle,
-               plans.validityDays AS validityDays
+               plans.validityDays AS validityDays,
+               renewal_plans.decision AS renewalDecision,
+               renewal_plans.planId AS renewalPlanId,
+               renewal_plans.plannedDateEpochMillis AS plannedDateEpochMillis,
+               renewal_plans.amountMinorUnits AS plannedAmountMinorUnits,
+               renewal_plans.currencyCode AS plannedCurrencyCode,
+               planned_plans.name AS plannedPlanName,
+               planned_plans.priceMinorUnits AS plannedPlanPriceMinorUnits,
+               planned_plans.billingCycle AS plannedBillingCycle,
+               planned_plans.validityDays AS plannedValidityDays
         FROM subscriptions
         INNER JOIN services ON services.id = subscriptions.serviceId
         INNER JOIN plans ON plans.id = subscriptions.currentPlanId
+        LEFT JOIN renewal_plans ON renewal_plans.subscriptionId = subscriptions.id
+        LEFT JOIN plans AS planned_plans ON planned_plans.id = renewal_plans.planId
         WHERE subscriptions.status IN ('ACTIVE', 'PLANNED')
-          AND subscriptions.nextRenewalDateEpochMillis IS NOT NULL
+          AND (
+            subscriptions.nextRenewalDateEpochMillis IS NOT NULL
+            OR renewal_plans.plannedDateEpochMillis IS NOT NULL
+          )
+          AND (
+            renewal_plans.decision IS NULL
+            OR renewal_plans.decision != 'DISCONTINUE'
+          )
         """,
     )
     suspend fun getRenewalSeeds(): List<RenewalSeedRow>
+
+    @Query(
+        """
+        SELECT id, serviceId, name, priceMinorUnits, currencyCode, billingCycle, validityDays
+        FROM plans
+        WHERE serviceId = :serviceId
+        ORDER BY name
+        """,
+    )
+    fun observePlans(serviceId: String): Flow<List<PlanRow>>
 
     @Query(
         """
@@ -174,10 +251,20 @@ interface SubscriptionDao {
                plans.currencyCode AS currencyCode,
                plans.billingCycle AS billingCycle,
                plans.validityDays AS validityDays,
-               subscriptions.nextRenewalDateEpochMillis AS nextRenewalDateEpochMillis
+               subscriptions.nextRenewalDateEpochMillis AS nextRenewalDateEpochMillis,
+               renewal_plans.planId AS renewalPlanId,
+               renewal_plans.plannedDateEpochMillis AS plannedDateEpochMillis,
+               renewal_plans.decision AS renewalDecision,
+               renewal_plans.amountMinorUnits AS plannedAmountMinorUnits,
+               renewal_plans.currencyCode AS plannedCurrencyCode,
+               next_plans.name AS nextPlanName,
+               next_plans.billingCycle AS nextBillingCycle,
+               next_plans.validityDays AS nextValidityDays
         FROM subscriptions
         INNER JOIN services ON services.id = subscriptions.serviceId
         LEFT JOIN plans ON plans.id = subscriptions.currentPlanId
+        LEFT JOIN renewal_plans ON renewal_plans.subscriptionId = subscriptions.id
+        LEFT JOIN plans AS next_plans ON next_plans.id = renewal_plans.planId
         ORDER BY subscriptions.nextRenewalDateEpochMillis
         """,
     )
@@ -213,9 +300,28 @@ data class CalendarRenewalRow(
 data class RenewalSeedRow(
     val subscriptionId: String,
     val subscriptionStatus: String,
-    val nextRenewalDateEpochMillis: Long,
+    val nextRenewalDateEpochMillis: Long?,
     val serviceName: String,
     val amountMinorUnits: Long,
+    val currencyCode: String,
+    val billingCycle: String,
+    val validityDays: Int?,
+    val renewalDecision: String? = null,
+    val renewalPlanId: String? = null,
+    val plannedDateEpochMillis: Long? = null,
+    val plannedAmountMinorUnits: Long? = null,
+    val plannedCurrencyCode: String? = null,
+    val plannedPlanName: String? = null,
+    val plannedPlanPriceMinorUnits: Long? = null,
+    val plannedBillingCycle: String? = null,
+    val plannedValidityDays: Int? = null,
+)
+
+data class PlanRow(
+    val id: String,
+    val serviceId: String,
+    val name: String,
+    val priceMinorUnits: Long,
     val currencyCode: String,
     val billingCycle: String,
     val validityDays: Int?,
@@ -239,4 +345,12 @@ data class SubscriptionRow(
     val billingCycle: String?,
     val validityDays: Int?,
     val nextRenewalDateEpochMillis: Long?,
+    val renewalPlanId: String?,
+    val plannedDateEpochMillis: Long?,
+    val renewalDecision: String?,
+    val plannedAmountMinorUnits: Long?,
+    val plannedCurrencyCode: String?,
+    val nextPlanName: String?,
+    val nextBillingCycle: String?,
+    val nextValidityDays: Int?,
 )

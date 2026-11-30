@@ -68,6 +68,38 @@ data class SubscriptionEntity(
 )
 
 @Entity(
+    tableName = "renewal_plans",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubscriptionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subscriptionId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PlanEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["planId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
+    indices = [
+        Index(value = ["subscriptionId"], unique = true),
+        Index("planId"),
+    ],
+)
+data class RenewalPlanEntity(
+    @PrimaryKey val id: String,
+    val subscriptionId: String,
+    val planId: String?,
+    val plannedDateEpochMillis: Long,
+    val decision: String,
+    val amountMinorUnits: Long,
+    val currencyCode: String,
+    val createdAtEpochMillis: Long,
+)
+
+@Entity(
     tableName = "renewal_events",
     foreignKeys = [
         ForeignKey(

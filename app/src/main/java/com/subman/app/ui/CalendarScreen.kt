@@ -381,7 +381,15 @@ private fun RenewalEventCard(event: CalendarRenewalRow) {
         "PAID" -> MaterialTheme.colorScheme.secondary
         "OVERDUE", "FAILED" -> MaterialTheme.colorScheme.error
         "PLANNED" -> MaterialTheme.colorScheme.tertiary
+        "SKIPPED" -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primary
+    }
+    val eventLabel = event.renewalDecision?.let(::renewalDecisionLabel) ?: "Renewal"
+    val amountLabel = when (event.renewalDecision) {
+        "DECIDE_LATER" -> "Decide later"
+        "SKIP" -> "Skipped"
+        "DISCONTINUE" -> "Discontinue"
+        else -> formatMoney(event.expectedAmountMinorUnits, event.currencyCode)
     }
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -395,13 +403,13 @@ private fun RenewalEventCard(event: CalendarRenewalRow) {
             ) {
                 Text(event.serviceName, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${event.status.lowercase().replaceFirstChar { it.uppercase() }} · Renewal",
+                    "${event.status.lowercase().replaceFirstChar { it.uppercase() }} · $eventLabel",
                     style = MaterialTheme.typography.bodySmall,
                     color = statusColor,
                 )
             }
             Text(
-                formatMoney(event.expectedAmountMinorUnits, event.currencyCode),
+                amountLabel,
                 style = MaterialTheme.typography.titleMedium,
             )
         }
@@ -450,7 +458,7 @@ private fun formatDate(date: LocalDate): String =
 private fun formatTotals(events: List<CalendarRenewalRow>): String {
     if (events.isEmpty()) return "No expected cost"
     return events
-        .filter { it.status in expectedStatuses }
+        .filter { it.status in expectedStatuses && it.renewalDecision != "DECIDE_LATER" }
         .groupBy { it.currencyCode }
         .entries
         .joinToString(" + ") { (currencyCode, groupedEvents) ->

@@ -64,7 +64,7 @@ private val subscriptionStatuses = listOf(
     "ARCHIVED",
 )
 
-private val billingCycles = listOf(
+internal val billingCycles = listOf(
     "Daily",
     "Weekly",
     "Monthly",
@@ -78,6 +78,7 @@ private val billingCycles = listOf(
 fun SubscriptionManagementScreen(
     viewModel: DashboardViewModel,
     onEdit: (SubscriptionRow) -> Unit,
+    onPlanRenewal: (SubscriptionRow) -> Unit,
 ) {
     val subscriptions by viewModel.subscriptions.collectAsState()
     val currencyCode by viewModel.currencyCode.collectAsState()
@@ -106,7 +107,8 @@ fun SubscriptionManagementScreen(
         .filter { subscription ->
             val matchesFilter = when (selectedFilter) {
                 "All" -> true
-                "Upcoming" -> subscription.nextRenewalDateEpochMillis?.let { dueDate ->
+                "Upcoming" -> (subscription.plannedDateEpochMillis
+                    ?: subscription.nextRenewalDateEpochMillis)?.let { dueDate ->
                     (subscription.status == "ACTIVE" || subscription.status == "PLANNED") &&
                         dueDate >= upcomingStart && dueDate < upcomingUntil
                 } == true
@@ -115,7 +117,8 @@ fun SubscriptionManagementScreen(
             val matchesSearch = search.isBlank() ||
                 subscription.serviceName.contains(search.trim(), ignoreCase = true) ||
                 subscription.category.contains(search.trim(), ignoreCase = true) ||
-                subscription.planName.orEmpty().contains(search.trim(), ignoreCase = true)
+                subscription.planName.orEmpty().contains(search.trim(), ignoreCase = true) ||
+                subscription.nextPlanName.orEmpty().contains(search.trim(), ignoreCase = true)
             matchesFilter && matchesSearch
         }
         .let { list ->
@@ -125,7 +128,9 @@ fun SubscriptionManagementScreen(
                 "Alphabetical" -> list.sortedBy { it.serviceName.lowercase() }
                 "Category" -> list.sortedBy { it.category.lowercase() }
                 "Recently added" -> list.sortedByDescending { it.createdAtEpochMillis }
-                else -> list.sortedBy { it.nextRenewalDateEpochMillis ?: Long.MAX_VALUE }
+                else -> list.sortedBy {
+                    it.plannedDateEpochMillis ?: it.nextRenewalDateEpochMillis ?: Long.MAX_VALUE
+                }
             }
         }
 
@@ -217,6 +222,7 @@ fun SubscriptionManagementScreen(
                     subscription = subscription,
                     currencyFormatter = currencyFormatter,
                     onEdit = { onEdit(subscription) },
+                    onPlanRenewal = { onPlanRenewal(subscription) },
                     onArchive = {
                         viewModel.clearOperationError()
                         pendingArchive = subscription
@@ -273,6 +279,7 @@ private fun SubscriptionCard(
     subscription: SubscriptionRow,
     currencyFormatter: NumberFormat,
     onEdit: () -> Unit,
+    onPlanRenewal: () -> Unit,
     onArchive: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -303,15 +310,21 @@ private fun SubscriptionCard(
                     )
                 }
             }
-            subscription.nextRenewalDateEpochMillis?.let { date ->
+            (subscription.plannedDateEpochMillis ?: subscription.nextRenewalDateEpochMillis)?.let { date ->
                 Text(
-                    "Next renewal · ${formatDate(date)}",
+                    "Next renewal · ${formatDate(date)}" +
+                        (subscription.renewalDecision?.let { decision ->
+                            " · ${subscription.nextPlanName ?: renewalDecisionLabel(decision)}"
+                        } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEdit) {
                     Text("Edit")
+                }
+                TextButton(onClick = onPlanRenewal) {
+                    Text("Plan renewal")
                 }
                 if (!subscription.status.equals("ARCHIVED", ignoreCase = true)) {
                     TextButton(onClick = onArchive) {
@@ -567,7 +580,7 @@ private fun SelectionField(
 }
 
 @Composable
-private fun DateField(
+internal fun DateField(
     label: String,
     value: Long?,
     onValueChange: (Long?) -> Unit,

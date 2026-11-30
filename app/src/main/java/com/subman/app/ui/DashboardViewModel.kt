@@ -5,11 +5,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.subman.app.data.RenewalEventGenerator
 import com.subman.app.data.SubscriptionRepository
 import com.subman.app.data.local.CalendarRenewalRow
+import com.subman.app.data.local.PlanRow
 import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.local.UpcomingRenewalRow
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.RenewalEventEntity
+import com.subman.app.data.model.RenewalPlanEntity
 import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionEntity
 import com.subman.app.data.preferences.SettingsRepository
@@ -84,6 +88,8 @@ class DashboardViewModel(
         todayStartEpochMillis = todayStart,
     )
 
+    fun observePlans(serviceId: String) = subscriptionRepository.observePlans(serviceId)
+
     suspend fun ensureCalendarEvents(fromEpochMillis: Long, untilEpochMillis: Long) {
         _calendarError.value = null
         try {
@@ -96,6 +102,140 @@ class DashboardViewModel(
 
     fun clearCalendarError() {
         _calendarError.value = null
+    }
+
+    suspend fun saveRenewalPlan(
+        subscription: SubscriptionRow,
+        decision: String,
+        plannedDateEpochMillis: Long,
+        selectedPlan: PlanRow?,
+        customPlanName: String,
+        customAmountMinorUnits: Long?,
+        customBillingCycle: String,
+        customValidityDays: Int?,
+        existingCustomPlanId: String?,
+        currencyCode: String,
+    ): Boolean {
+        _operationError.value = null
+        val customPlan = if (decision == "CUSTOM") {
+            if (customPlanName.isBlank() || customAmountMinorUnits == null ||
+                customAmountMinorUnits <= 0L ||
+                (customValidityDays != null && customValidityDays <= 0)
+            ) {
+                _operationError.value = "Enter a valid custom plan name, amount, and validity."
+                return false
+            }
+            PlanEntity(
+                id = existingCustomPlanId ?: UUID.randomUUID().toString(),
+                serviceId = subscription.serviceId,
+                name = customPlanName.trim(),
+                priceMinorUnits = customAmountMinorUnits,
+                currencyCode = currencyCode,
+                billingCycle = customBillingCycle,
+                validityDays = customValidityDays,
+                features = null,
+            )
+        } else {
+            null
+        }
+
+        val plannedPlanId: String?
+        val amountMinorUnits: Long
+        val plannedCurrencyCode: String
+        when (decision) {
+            "REPEAT_CURRENT" -> {
+                if (subscription.currentPlanId == null || subscription.priceMinorUnits == null) {
+                    _operationError.value = "This subscription has no current plan to repeat."
+                    return false
+                }
+                plannedPlanId = subscription.currentPlanId
+                amountMinorUnits = subscription.priceMinorUnits
+                plannedCurrencyCode = subscription.currencyCode ?: currencyCode
+            }
+            "CHANGE_PLAN" -> {
+                if (selectedPlan == null || selectedPlan.serviceId != subscription.serviceId) {
+                    _operationError.value = "Choose a saved plan for this service."
+                    return false
+                }
+                plannedPlanId = selectedPlan.id
+                amountMinorUnits = selectedPlan.priceMinorUnits
+                plannedCurrencyCode = selectedPlan.currencyCode
+            }
+            "CUSTOM" -> {
+                plannedPlanId = requireNotNull(customPlan).id
+                amountMinorUnits = requireNotNull(customAmountMinorUnits)
+                plannedCurrencyCode = currencyCode
+            }
+            "DECIDE_LATER", "SKIP", "DISCONTINUE" -> {
+                plannedPlanId = null
+                amountMinorUnits = 0L
+                plannedCurrencyCode = currencyCode
+            }
+            else -> {
+                _operationError.value = "Choose a renewal option."
+                return false
+            }
+        }
+
+        val renewalPlan = RenewalPlanEntity(
+            id = subscription.id,
+            subscriptionId = subscription.id,
+            planId = plannedPlanId,
+            plannedDateEpochMillis = plannedDateEpochMillis,
+            decision = decision,
+            amountMinorUnits = amountMinorUnits,
+            currencyCode = plannedCurrencyCode,
+            createdAtEpochMillis = System.currentTimeMillis(),
+        )
+        val eventStatus = when (decision) {
+            "DECIDE_LATER", "CHANGE_PLAN", "CUSTOM" -> "PLANNED"
+            "SKIP", "DISCONTINUE" -> "SKIPPED"
+            else -> "UPCOMING"
+        }
+        val event = RenewalEventEntity(
+            id = RenewalEventGenerator.eventId(subscription.id, plannedDateEpochMillis),
+            subscriptionId = subscription.id,
+            dueDateEpochMillis = plannedDateEpochMillis,
+            expectedAmountMinorUnits = amountMinorUnits,
+            currencyCode = plannedCurrencyCode,
+            status = eventStatus,
+            renewalDecision = decision,
+        )
+
+        return try {
+            if (
+                subscriptionRepository.findRenewalEventStatus(
+                    subscriptionId = subscription.id,
+                    dueDateEpochMillis = plannedDateEpochMillis,
+                ) == "PAID"
+            ) {
+                _operationError.value = "This renewal is already marked paid. Choose a later date."
+                return false
+            }
+            subscriptionRepository.saveRenewalPlan(
+                customPlan = customPlan,
+                renewalPlan = renewalPlan,
+                event = event,
+                fromEpochMillis = todayStart,
+            )
+            viewModelScope.launch {
+                ensureCalendarEvents(
+                    fromEpochMillis = today.minusDays(30)
+                        .atStartOfDay(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli(),
+                    untilEpochMillis = today.plusMonths(13)
+                        .atStartOfDay(ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli(),
+                )
+            }
+            true
+        } catch (exception: SQLiteException) {
+            Log.e("SubMan", "Unable to save renewal plan", exception)
+            _operationError.value = "Couldn't save this renewal plan. Please try again."
+            false
+        }
     }
 
     suspend fun saveSubscription(

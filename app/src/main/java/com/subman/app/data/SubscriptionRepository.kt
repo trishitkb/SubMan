@@ -2,7 +2,10 @@ package com.subman.app.data
 
 import com.subman.app.data.local.SubscriptionDao
 import com.subman.app.data.local.CalendarRenewalRow
+import com.subman.app.data.local.PlanRow
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.RenewalEventEntity
+import com.subman.app.data.model.RenewalPlanEntity
 import com.subman.app.data.model.ServiceEntity
 import com.subman.app.data.model.SubscriptionEntity
 import java.time.Instant
@@ -33,6 +36,9 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
 
     fun observeSubscriptions() = subscriptionDao.observeSubscriptions()
 
+    fun observePlans(serviceId: String): Flow<List<PlanRow>> =
+        subscriptionDao.observePlans(serviceId)
+
     suspend fun saveSubscription(
         service: ServiceEntity,
         plan: PlanEntity,
@@ -41,6 +47,18 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
     ) = renewalGenerationLock.withLock {
         subscriptionDao.saveSubscription(service, plan, subscription, fromEpochMillis)
     }
+
+    suspend fun saveRenewalPlan(
+        customPlan: PlanEntity?,
+        renewalPlan: RenewalPlanEntity,
+        event: RenewalEventEntity,
+        fromEpochMillis: Long,
+    ) = renewalGenerationLock.withLock {
+        subscriptionDao.saveRenewalPlan(customPlan, renewalPlan, event, fromEpochMillis)
+    }
+
+    suspend fun findRenewalEventStatus(subscriptionId: String, dueDateEpochMillis: Long) =
+        subscriptionDao.findRenewalEventStatus(subscriptionId, dueDateEpochMillis)
 
     suspend fun ensureRenewalEvents(fromEpochMillis: Long, untilEpochMillis: Long) =
         renewalGenerationLock.withLock {

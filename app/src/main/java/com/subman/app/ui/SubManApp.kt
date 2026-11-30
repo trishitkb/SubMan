@@ -55,6 +55,7 @@ fun SubManApp(
     val navController = rememberNavController()
     var showSubscriptionEditor by remember { mutableStateOf(false) }
     var editingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
+    var planningSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
@@ -118,6 +119,10 @@ fun SubManApp(
                         viewModel.clearOperationError()
                         showSubscriptionEditor = true
                     },
+                    onPlanRenewal = { subscription ->
+                        planningSubscription = subscription
+                        viewModel.clearOperationError()
+                    },
                 )
             }
             composable("settings") {
@@ -130,6 +135,16 @@ fun SubManApp(
                 initial = editingSubscription,
                 onDismiss = {
                     showSubscriptionEditor = false
+                    viewModel.clearOperationError()
+                },
+            )
+        }
+        planningSubscription?.let { subscription ->
+            RenewalPlannerDialog(
+                viewModel = viewModel,
+                subscription = subscription,
+                onDismiss = {
+                    planningSubscription = null
                     viewModel.clearOperationError()
                 },
             )
@@ -195,7 +210,13 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                         Text(renewal.serviceName, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "${renewal.status.lowercase().replaceFirstChar { it.uppercase() }} · " +
-                                currencyFormatter.format(renewal.expectedAmountMinorUnits / 100.0),
+                                (if (renewal.renewalDecision == "DECIDE_LATER") {
+                                    "Decide later"
+                                } else {
+                                    currencyFormatter.format(
+                                        renewal.expectedAmountMinorUnits / 100.0,
+                                    )
+                                }),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

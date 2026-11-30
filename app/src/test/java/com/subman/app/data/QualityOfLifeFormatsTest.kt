@@ -3,11 +3,17 @@ package com.subman.app.data
 import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.model.PaymentRecordEntity
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.PriceHistoryEntity
 import com.subman.app.data.model.ReminderRuleEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
+import com.subman.app.data.model.ScenarioAdjustmentEntity
+import com.subman.app.data.model.ScenarioEntity
 import com.subman.app.data.model.ServiceEntity
+import com.subman.app.data.model.SubscriptionContributionEntity
 import com.subman.app.data.model.SubscriptionEntity
+import com.subman.app.data.model.HouseholdMemberEntity
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -64,9 +70,46 @@ class QualityOfLifeFormatsTest {
                 defaultReminderMinute = 30,
                 defaultRepeatDaily = true,
             ),
+            priceHistory = listOf(
+                PriceHistoryEntity(
+                    "history",
+                    "subscription",
+                    "plan",
+                    "Monthly",
+                    999L,
+                    "INR",
+                    "Monthly",
+                    null,
+                    1L,
+                ),
+            ),
+            scenarios = listOf(ScenarioEntity("scenario", "Price increase", 1L)),
+            scenarioAdjustments = listOf(
+                ScenarioAdjustmentEntity("adjustment", "scenario", "Upgrade", "INR", 200L, 2L),
+            ),
+            householdMembers = listOf(HouseholdMemberEntity("member", "Alex", 1L)),
+            contributions = listOf(
+                SubscriptionContributionEntity("contribution", "subscription", "member", 500L, "INR", 2L),
+            ),
         )
 
         assertEquals(snapshot, AppBackupCodec.decode(AppBackupCodec.encode(snapshot)))
+    }
+
+    @Test
+    fun backupCodecReadsVersionOneWithEmptyAdvancedTables() {
+        val currentBytes = AppBackupCodec.encode(emptyBackup())
+        val versionOffset = Int.SIZE_BYTES + "SUBMAN-BACKUP".toByteArray(Charsets.UTF_8).size
+        val versionOneBytes = currentBytes.copyOf(currentBytes.size - 5 * Int.SIZE_BYTES)
+        ByteBuffer.wrap(versionOneBytes).putInt(versionOffset, 1)
+
+        val decoded = AppBackupCodec.decode(versionOneBytes)
+
+        assertTrue(decoded.priceHistory.isEmpty())
+        assertTrue(decoded.scenarios.isEmpty())
+        assertTrue(decoded.scenarioAdjustments.isEmpty())
+        assertTrue(decoded.householdMembers.isEmpty())
+        assertTrue(decoded.contributions.isEmpty())
     }
 
     @Test

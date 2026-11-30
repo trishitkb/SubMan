@@ -78,6 +78,7 @@ private val destinations = listOf(
     AppDestination("overview", "Overview", "⌂"),
     AppDestination("calendar", "Calendar", "▦"),
     AppDestination("subscriptions", "Subscriptions", "▤"),
+    AppDestination("advanced", "Advanced", "◇"),
     AppDestination("settings", "Settings", "⚙"),
 )
 
@@ -91,6 +92,8 @@ fun SubManApp(
     var editingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     var planningSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     var reminderSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
+    var historySubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
+    var contributionSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
@@ -168,7 +171,17 @@ fun SubManApp(
                         reminderSubscription = subscription
                         viewModel.clearOperationError()
                     },
+                    onPriceHistory = { subscription ->
+                        historySubscription = subscription
+                    },
+                    onManageContributions = { subscription ->
+                        contributionSubscription = subscription
+                        viewModel.clearAdvancedError()
+                    },
                 )
+            }
+            composable("advanced") {
+                AdvancedFeaturesScreen(viewModel)
             }
             composable("settings") {
                 SettingsScreen(viewModel)
@@ -201,6 +214,23 @@ fun SubManApp(
                 onDismiss = {
                     reminderSubscription = null
                     viewModel.clearOperationError()
+                },
+            )
+        }
+        historySubscription?.let { subscription ->
+            PriceHistoryDialog(
+                viewModel = viewModel,
+                subscription = subscription,
+                onDismiss = { historySubscription = null },
+            )
+        }
+        contributionSubscription?.let { subscription ->
+            SubscriptionContributionsDialog(
+                viewModel = viewModel,
+                subscription = subscription,
+                onDismiss = {
+                    contributionSubscription = null
+                    viewModel.clearAdvancedError()
                 },
             )
         }

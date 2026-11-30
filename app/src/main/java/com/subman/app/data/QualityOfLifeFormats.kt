@@ -3,11 +3,16 @@ package com.subman.app.data
 import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.model.PaymentRecordEntity
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.PriceHistoryEntity
 import com.subman.app.data.model.ReminderRuleEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
+import com.subman.app.data.model.ScenarioAdjustmentEntity
+import com.subman.app.data.model.ScenarioEntity
 import com.subman.app.data.model.ServiceEntity
+import com.subman.app.data.model.SubscriptionContributionEntity
 import com.subman.app.data.model.SubscriptionEntity
+import com.subman.app.data.model.HouseholdMemberEntity
 import java.time.DateTimeException
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -41,11 +46,16 @@ data class AppBackupSnapshot(
     val paymentRecords: List<PaymentRecordEntity>,
     val reminderRules: List<ReminderRuleEntity>,
     val settings: AppSettingsBackup,
+    val priceHistory: List<PriceHistoryEntity> = emptyList(),
+    val scenarios: List<ScenarioEntity> = emptyList(),
+    val scenarioAdjustments: List<ScenarioAdjustmentEntity> = emptyList(),
+    val householdMembers: List<HouseholdMemberEntity> = emptyList(),
+    val contributions: List<SubscriptionContributionEntity> = emptyList(),
 )
 
 object AppBackupCodec {
     private const val MAGIC = "SUBMAN-BACKUP"
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
     private const val MAX_ROWS = 10_000
     private const val MAX_TEXT_BYTES = 1024 * 1024
@@ -132,6 +142,43 @@ object AppBackupCodec {
                 output.writeInt(defaultReminderMinute)
                 output.writeBoolean(defaultRepeatDaily)
             }
+            output.writeRows(snapshot.priceHistory) { record ->
+                writeText(record.id)
+                writeText(record.subscriptionId)
+                writeNullableText(record.planId)
+                writeText(record.planName)
+                writeLong(record.priceMinorUnits)
+                writeText(record.currencyCode)
+                writeText(record.billingCycle)
+                writeNullableInt(record.validityDays)
+                writeLong(record.recordedAtEpochMillis)
+            }
+            output.writeRows(snapshot.scenarios) { scenario ->
+                writeText(scenario.id)
+                writeText(scenario.name)
+                writeLong(scenario.createdAtEpochMillis)
+            }
+            output.writeRows(snapshot.scenarioAdjustments) { adjustment ->
+                writeText(adjustment.id)
+                writeText(adjustment.scenarioId)
+                writeText(adjustment.description)
+                writeText(adjustment.currencyCode)
+                writeLong(adjustment.monthlyDeltaMinorUnits)
+                writeLong(adjustment.createdAtEpochMillis)
+            }
+            output.writeRows(snapshot.householdMembers) { member ->
+                writeText(member.id)
+                writeText(member.name)
+                writeLong(member.createdAtEpochMillis)
+            }
+            output.writeRows(snapshot.contributions) { contribution ->
+                writeText(contribution.id)
+                writeText(contribution.subscriptionId)
+                writeText(contribution.householdMemberId)
+                writeLong(contribution.amountMinorUnits)
+                writeText(contribution.currencyCode)
+                writeLong(contribution.updatedAtEpochMillis)
+            }
         }
         return bytes.toByteArray()
     }
@@ -142,7 +189,8 @@ object AppBackupCodec {
         }
         val snapshot = DataInputStream(ByteArrayInputStream(bytes)).use { input ->
             require(input.readText() == MAGIC) { "This is not a SubMan backup file." }
-            require(input.readInt() == VERSION) { "This backup format version is not supported." }
+            val version = input.readInt()
+            require(version in 1..VERSION) { "This backup format version is not supported." }
             val services = input.readRows {
                 ServiceEntity(
                     id = readText(),
@@ -233,16 +281,78 @@ object AppBackupCodec {
                 defaultReminderMinute = input.readInt(),
                 defaultRepeatDaily = input.readBoolean(),
             )
+            val priceHistory = if (version >= 2) input.readRows {
+                PriceHistoryEntity(
+                    id = readText(),
+                    subscriptionId = readText(),
+                    planId = readNullableText(),
+                    planName = readText(),
+                    priceMinorUnits = readLong(),
+                    currencyCode = readText(),
+                    billingCycle = readText(),
+                    validityDays = readNullableInt(),
+                    recordedAtEpochMillis = readLong(),
+                )
+            } else {
+                emptyList()
+            }
+            val scenarios = if (version >= 2) input.readRows {
+                ScenarioEntity(
+                    id = readText(),
+                    name = readText(),
+                    createdAtEpochMillis = readLong(),
+                )
+            } else {
+                emptyList()
+            }
+            val scenarioAdjustments = if (version >= 2) input.readRows {
+                ScenarioAdjustmentEntity(
+                    id = readText(),
+                    scenarioId = readText(),
+                    description = readText(),
+                    currencyCode = readText(),
+                    monthlyDeltaMinorUnits = readLong(),
+                    createdAtEpochMillis = readLong(),
+                )
+            } else {
+                emptyList()
+            }
+            val householdMembers = if (version >= 2) input.readRows {
+                HouseholdMemberEntity(
+                    id = readText(),
+                    name = readText(),
+                    createdAtEpochMillis = readLong(),
+                )
+            } else {
+                emptyList()
+            }
+            val contributions = if (version >= 2) input.readRows {
+                SubscriptionContributionEntity(
+                    id = readText(),
+                    subscriptionId = readText(),
+                    householdMemberId = readText(),
+                    amountMinorUnits = readLong(),
+                    currencyCode = readText(),
+                    updatedAtEpochMillis = readLong(),
+                )
+            } else {
+                emptyList()
+            }
             require(input.read() == -1) { "The backup contains unexpected trailing data." }
             AppBackupSnapshot(
-                services,
-                plans,
-                subscriptions,
-                renewalPlans,
-                renewalEvents,
-                paymentRecords,
-                reminderRules,
-                settings,
+                services = services,
+                plans = plans,
+                subscriptions = subscriptions,
+                renewalPlans = renewalPlans,
+                renewalEvents = renewalEvents,
+                paymentRecords = paymentRecords,
+                reminderRules = reminderRules,
+                settings = settings,
+                priceHistory = priceHistory,
+                scenarios = scenarios,
+                scenarioAdjustments = scenarioAdjustments,
+                householdMembers = householdMembers,
+                contributions = contributions,
             )
         }
         validate(snapshot)
@@ -258,8 +368,18 @@ object AppBackupCodec {
         snapshot.renewalPlans.map { it.id }.requireUnique("renewal plan")
         snapshot.paymentRecords.map { it.id }.requireUnique("payment")
         snapshot.reminderRules.map { it.id }.requireUnique("reminder rule")
+        snapshot.priceHistory.map { it.id }.requireUnique("price history record")
+        snapshot.scenarios.map { it.id }.requireUnique("scenario")
+        snapshot.scenarioAdjustments.map { it.id }.requireUnique("scenario adjustment")
+        val householdMemberIds = snapshot.householdMembers.map { it.id }
+            .requireUnique("household member")
+        snapshot.contributions.map { it.id }.requireUnique("contribution")
         snapshot.renewalPlans.map { it.subscriptionId }.requireUnique("subscription renewal plan")
         snapshot.reminderRules.map { it.subscriptionId }.requireUnique("subscription reminder rule")
+        require(
+            snapshot.contributions.map { it.subscriptionId to it.householdMemberId }.distinct().size ==
+                snapshot.contributions.size,
+        ) { "The backup contains duplicate household contributions." }
 
         require(snapshot.services.all { it.name.isNotBlank() && it.category.isNotBlank() }) {
             "The backup contains an invalid service."
@@ -268,6 +388,9 @@ object AppBackupCodec {
         snapshot.renewalPlans.forEach { requireCurrencyCode(it.currencyCode) }
         snapshot.renewalEvents.forEach { requireCurrencyCode(it.currencyCode) }
         snapshot.paymentRecords.forEach { requireCurrencyCode(it.currencyCode) }
+        snapshot.priceHistory.forEach { requireCurrencyCode(it.currencyCode) }
+        snapshot.scenarioAdjustments.forEach { requireCurrencyCode(it.currencyCode) }
+        snapshot.contributions.forEach { requireCurrencyCode(it.currencyCode) }
         requireCurrencyCode(snapshot.settings.currencyCode)
         require(snapshot.settings.theme.isNotBlank()) { "The backup contains an invalid theme." }
         require(snapshot.plans.all { it.serviceId in services }) {
@@ -300,6 +423,35 @@ object AppBackupCodec {
         require(snapshot.reminderRules.all { it.subscriptionId in subscriptions }) {
             "The backup contains a reminder without its subscription."
         }
+        require(snapshot.priceHistory.all { record ->
+            val subscription = subscriptionsById[record.subscriptionId]
+            subscription != null &&
+                (record.planId == null ||
+                    plansById[record.planId]?.serviceId == subscription.serviceId)
+        }) {
+            "The backup contains price history with missing related data."
+        }
+        val scenarioIds = snapshot.scenarios.map { it.id }.toSet()
+        require(snapshot.scenarios.all { it.name.isNotBlank() }) {
+            "The backup contains an invalid scenario."
+        }
+        require(snapshot.scenarioAdjustments.all {
+            it.scenarioId in scenarioIds &&
+                it.description.isNotBlank() &&
+                it.monthlyDeltaMinorUnits != 0L
+        }) {
+            "The backup contains an invalid scenario adjustment."
+        }
+        require(snapshot.householdMembers.all { it.name.isNotBlank() }) {
+            "The backup contains an invalid household member."
+        }
+        require(snapshot.contributions.all {
+            it.subscriptionId in subscriptions &&
+                it.householdMemberId in householdMemberIds &&
+                it.amountMinorUnits > 0L
+        }) {
+            "The backup contains a contribution with missing related data."
+        }
         require(
             snapshot.settings.defaultReminderDays >= 0 &&
                 snapshot.settings.defaultReminderHour in 0..23 &&
@@ -308,7 +460,10 @@ object AppBackupCodec {
         require(
             snapshot.services.size + snapshot.plans.size + snapshot.subscriptions.size +
                 snapshot.renewalPlans.size + snapshot.renewalEvents.size +
-                snapshot.paymentRecords.size + snapshot.reminderRules.size <= MAX_ROWS,
+                snapshot.paymentRecords.size + snapshot.reminderRules.size +
+                snapshot.priceHistory.size + snapshot.scenarios.size +
+                snapshot.scenarioAdjustments.size + snapshot.householdMembers.size +
+                snapshot.contributions.size <= MAX_ROWS,
         ) { "The backup contains too many records." }
     }
 

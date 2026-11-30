@@ -3,12 +3,19 @@ package com.subman.app.data
 import com.subman.app.data.local.SubscriptionDao
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
+import com.subman.app.data.local.ContributionRow
 import com.subman.app.data.local.PlanRow
+import com.subman.app.data.local.ScenarioWithAdjustments
 import com.subman.app.data.local.UpcomingRenewalRow
+import com.subman.app.data.model.HouseholdMemberEntity
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.PriceHistoryEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
+import com.subman.app.data.model.ScenarioAdjustmentEntity
+import com.subman.app.data.model.ScenarioEntity
 import com.subman.app.data.model.ServiceEntity
+import com.subman.app.data.model.SubscriptionContributionEntity
 import com.subman.app.data.model.SubscriptionEntity
 import java.time.Instant
 import java.time.LocalDate
@@ -42,6 +49,91 @@ class SubscriptionRepository(private val subscriptionDao: SubscriptionDao) {
         )
 
     fun observeSubscriptions() = subscriptionDao.observeSubscriptions()
+
+    fun observePriceHistory(subscriptionId: String): Flow<List<PriceHistoryEntity>> =
+        subscriptionDao.observePriceHistory(subscriptionId)
+
+    fun observeScenarios(): Flow<List<ScenarioWithAdjustments>> =
+        subscriptionDao.observeScenarios()
+
+    fun observeHouseholdMembers(): Flow<List<HouseholdMemberEntity>> =
+        subscriptionDao.observeHouseholdMembers()
+
+    fun observeContributions(subscriptionId: String): Flow<List<ContributionRow>> =
+        subscriptionDao.observeContributions(subscriptionId)
+
+    suspend fun createScenario(name: String) {
+        subscriptionDao.upsertScenario(
+            ScenarioEntity(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                createdAtEpochMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteScenario(scenarioId: String) {
+        subscriptionDao.deleteScenario(scenarioId)
+    }
+
+    suspend fun addScenarioAdjustment(
+        scenarioId: String,
+        description: String,
+        currencyCode: String,
+        monthlyDeltaMinorUnits: Long,
+    ) {
+        subscriptionDao.insertScenarioAdjustment(
+            ScenarioAdjustmentEntity(
+                id = UUID.randomUUID().toString(),
+                scenarioId = scenarioId,
+                description = description,
+                currencyCode = currencyCode,
+                monthlyDeltaMinorUnits = monthlyDeltaMinorUnits,
+                createdAtEpochMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteScenarioAdjustment(adjustmentId: String) {
+        subscriptionDao.deleteScenarioAdjustment(adjustmentId)
+    }
+
+    suspend fun addHouseholdMember(name: String) {
+        subscriptionDao.insertHouseholdMember(
+            HouseholdMemberEntity(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                createdAtEpochMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteHouseholdMember(memberId: String) {
+        subscriptionDao.deleteHouseholdMember(memberId)
+    }
+
+    suspend fun saveContribution(
+        subscriptionId: String,
+        memberId: String,
+        existingContributionId: String?,
+        amountMinorUnits: Long,
+        currencyCode: String,
+    ) {
+        subscriptionDao.upsertContribution(
+            SubscriptionContributionEntity(
+                id = existingContributionId ?: UUID.randomUUID().toString(),
+                subscriptionId = subscriptionId,
+                householdMemberId = memberId,
+                amountMinorUnits = amountMinorUnits,
+                currencyCode = currencyCode,
+                updatedAtEpochMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteContribution(contributionId: String) {
+        subscriptionDao.deleteContribution(contributionId)
+    }
 
     suspend fun createBackup(settings: AppSettingsBackup): ByteArray =
         AppBackupCodec.encode(subscriptionDao.getBackupSnapshot(settings))

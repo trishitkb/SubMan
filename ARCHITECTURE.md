@@ -910,6 +910,13 @@ I would avoid building the full application in one go. The renewal engine, event
 | 7. Quality of life         | Backup, restore, CSV, widgets, calendar export |
 | 8. Advanced                | Scenarios, price history, household tracking   |
 
+### **Phase 8 behavior**
+
+- What-if scenarios store signed monthly adjustments separately from real subscriptions. Projections are grouped by currency and do not assume exchange rates.
+- Price history keeps an initial plan snapshot and records later changes to the plan name, price, currency, billing cycle, or custom validity. Existing subscriptions receive a baseline during the database migration.
+- Household members can be assigned a share of a subscription in that subscription's currency. Shares are kept even when their total exceeds the current price; the UI warns about the mismatch without changing the subscription.
+- Version 2 backups include Phase 8 data while remaining able to restore version 1 backups with empty advanced-feature tables.
+
 ### **Suggested Android technology stack**
 
 Since this is intended as a native Android application:

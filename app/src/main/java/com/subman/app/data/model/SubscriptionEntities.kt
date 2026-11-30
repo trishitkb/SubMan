@@ -173,3 +173,99 @@ data class ReminderRuleEntity(
     @ColumnInfo(defaultValue = "NULL") val nextTriggerEpochMillis: Long? = null,
     @ColumnInfo(defaultValue = "NULL") val snoozedUntilEpochMillis: Long? = null,
 )
+
+@Entity(
+    tableName = "price_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubscriptionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subscriptionId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = PlanEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["planId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
+    indices = [Index("subscriptionId"), Index("planId"), Index("recordedAtEpochMillis")],
+)
+data class PriceHistoryEntity(
+    @PrimaryKey val id: String,
+    val subscriptionId: String,
+    val planId: String?,
+    val planName: String,
+    val priceMinorUnits: Long,
+    val currencyCode: String,
+    val billingCycle: String,
+    val validityDays: Int?,
+    val recordedAtEpochMillis: Long,
+)
+
+@Entity(tableName = "scenarios")
+data class ScenarioEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "scenario_adjustments",
+    foreignKeys = [
+        ForeignKey(
+            entity = ScenarioEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["scenarioId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("scenarioId")],
+)
+data class ScenarioAdjustmentEntity(
+    @PrimaryKey val id: String,
+    val scenarioId: String,
+    val description: String,
+    val currencyCode: String,
+    val monthlyDeltaMinorUnits: Long,
+    val createdAtEpochMillis: Long,
+)
+
+@Entity(tableName = "household_members")
+data class HouseholdMemberEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAtEpochMillis: Long,
+)
+
+@Entity(
+    tableName = "subscription_contributions",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubscriptionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subscriptionId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = HouseholdMemberEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["householdMemberId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index("subscriptionId"),
+        Index("householdMemberId"),
+        Index(value = ["subscriptionId", "householdMemberId"], unique = true),
+    ],
+)
+data class SubscriptionContributionEntity(
+    @PrimaryKey val id: String,
+    val subscriptionId: String,
+    val householdMemberId: String,
+    val amountMinorUnits: Long,
+    val currencyCode: String,
+    val updatedAtEpochMillis: Long,
+)

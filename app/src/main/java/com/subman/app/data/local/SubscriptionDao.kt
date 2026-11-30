@@ -1,8 +1,10 @@
 package com.subman.app.data.local
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.OnConflictStrategy
@@ -10,11 +12,17 @@ import com.subman.app.data.AppBackupSnapshot
 import com.subman.app.data.AppSettingsBackup
 import com.subman.app.data.model.PaymentRecordEntity
 import com.subman.app.data.model.PlanEntity
+import com.subman.app.data.model.PriceHistoryEntity
 import com.subman.app.data.model.ReminderRuleEntity
 import com.subman.app.data.model.RenewalEventEntity
 import com.subman.app.data.model.RenewalPlanEntity
+import com.subman.app.data.model.ScenarioAdjustmentEntity
+import com.subman.app.data.model.ScenarioEntity
 import com.subman.app.data.model.ServiceEntity
+import com.subman.app.data.model.SubscriptionContributionEntity
 import com.subman.app.data.model.SubscriptionEntity
+import com.subman.app.data.model.HouseholdMemberEntity
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -67,6 +75,77 @@ interface SubscriptionDao {
     @Upsert
     suspend fun upsertReminderRule(rule: ReminderRuleEntity)
 
+    @Upsert
+    suspend fun upsertScenario(scenario: ScenarioEntity)
+
+    @Insert
+    suspend fun insertScenarioAdjustment(adjustment: ScenarioAdjustmentEntity)
+
+    @Query("DELETE FROM scenarios WHERE id = :scenarioId")
+    suspend fun deleteScenario(scenarioId: String)
+
+    @Query("DELETE FROM scenario_adjustments WHERE id = :adjustmentId")
+    suspend fun deleteScenarioAdjustment(adjustmentId: String)
+
+    @Insert
+    suspend fun insertHouseholdMember(member: HouseholdMemberEntity)
+
+    @Query("DELETE FROM household_members WHERE id = :memberId")
+    suspend fun deleteHouseholdMember(memberId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContribution(contribution: SubscriptionContributionEntity)
+
+    @Query("DELETE FROM subscription_contributions WHERE id = :contributionId")
+    suspend fun deleteContribution(contributionId: String)
+
+    @Query(
+        """
+        SELECT * FROM price_history
+        WHERE subscriptionId = :subscriptionId
+        ORDER BY recordedAtEpochMillis DESC, id DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun findLatestPriceHistory(subscriptionId: String): PriceHistoryEntity?
+
+    @Insert
+    suspend fun insertPriceHistory(record: PriceHistoryEntity)
+
+    @Transaction
+    @Query("SELECT * FROM scenarios ORDER BY createdAtEpochMillis DESC")
+    fun observeScenarios(): Flow<List<ScenarioWithAdjustments>>
+
+    @Query("SELECT * FROM household_members ORDER BY name COLLATE NOCASE")
+    fun observeHouseholdMembers(): Flow<List<HouseholdMemberEntity>>
+
+    @Query(
+        """
+        SELECT subscription_contributions.id AS id,
+               subscription_contributions.subscriptionId AS subscriptionId,
+               subscription_contributions.householdMemberId AS householdMemberId,
+               household_members.name AS memberName,
+               subscription_contributions.amountMinorUnits AS amountMinorUnits,
+               subscription_contributions.currencyCode AS currencyCode,
+               subscription_contributions.updatedAtEpochMillis AS updatedAtEpochMillis
+        FROM subscription_contributions
+        INNER JOIN household_members
+            ON household_members.id = subscription_contributions.householdMemberId
+        WHERE subscription_contributions.subscriptionId = :subscriptionId
+        ORDER BY household_members.name COLLATE NOCASE
+        """,
+    )
+    fun observeContributions(subscriptionId: String): Flow<List<ContributionRow>>
+
+    @Query(
+        """
+        SELECT * FROM price_history
+        WHERE subscriptionId = :subscriptionId
+        ORDER BY recordedAtEpochMillis DESC, id DESC
+        """,
+    )
+    fun observePriceHistory(subscriptionId: String): Flow<List<PriceHistoryEntity>>
+
     @Insert
     suspend fun insertServices(services: List<ServiceEntity>)
 
@@ -87,6 +166,21 @@ interface SubscriptionDao {
 
     @Insert
     suspend fun insertReminderRules(rules: List<ReminderRuleEntity>)
+
+    @Insert
+    suspend fun insertPriceHistory(records: List<PriceHistoryEntity>)
+
+    @Insert
+    suspend fun insertScenarios(scenarios: List<ScenarioEntity>)
+
+    @Insert
+    suspend fun insertScenarioAdjustments(adjustments: List<ScenarioAdjustmentEntity>)
+
+    @Insert
+    suspend fun insertHouseholdMembers(members: List<HouseholdMemberEntity>)
+
+    @Insert
+    suspend fun insertContributions(contributions: List<SubscriptionContributionEntity>)
 
     @Query("SELECT * FROM services")
     suspend fun getAllServices(): List<ServiceEntity>
@@ -109,6 +203,21 @@ interface SubscriptionDao {
     @Query("SELECT * FROM reminder_rules")
     suspend fun getAllReminderRules(): List<ReminderRuleEntity>
 
+    @Query("SELECT * FROM price_history")
+    suspend fun getAllPriceHistory(): List<PriceHistoryEntity>
+
+    @Query("SELECT * FROM scenarios")
+    suspend fun getAllScenarios(): List<ScenarioEntity>
+
+    @Query("SELECT * FROM scenario_adjustments")
+    suspend fun getAllScenarioAdjustments(): List<ScenarioAdjustmentEntity>
+
+    @Query("SELECT * FROM household_members")
+    suspend fun getAllHouseholdMembers(): List<HouseholdMemberEntity>
+
+    @Query("SELECT * FROM subscription_contributions")
+    suspend fun getAllContributions(): List<SubscriptionContributionEntity>
+
     @Transaction
     suspend fun getBackupSnapshot(settings: AppSettingsBackup): AppBackupSnapshot =
         AppBackupSnapshot(
@@ -120,6 +229,11 @@ interface SubscriptionDao {
             paymentRecords = getAllPaymentRecords(),
             reminderRules = getAllReminderRules(),
             settings = settings,
+            priceHistory = getAllPriceHistory(),
+            scenarios = getAllScenarios(),
+            scenarioAdjustments = getAllScenarioAdjustments(),
+            householdMembers = getAllHouseholdMembers(),
+            contributions = getAllContributions(),
         )
 
     @Query("DELETE FROM payment_records")
@@ -133,6 +247,21 @@ interface SubscriptionDao {
 
     @Query("DELETE FROM reminder_rules")
     suspend fun deleteAllReminderRules()
+
+    @Query("DELETE FROM price_history")
+    suspend fun deleteAllPriceHistory()
+
+    @Query("DELETE FROM scenario_adjustments")
+    suspend fun deleteAllScenarioAdjustments()
+
+    @Query("DELETE FROM scenarios")
+    suspend fun deleteAllScenarios()
+
+    @Query("DELETE FROM subscription_contributions")
+    suspend fun deleteAllContributions()
+
+    @Query("DELETE FROM household_members")
+    suspend fun deleteAllHouseholdMembers()
 
     @Query("DELETE FROM subscriptions")
     suspend fun deleteAllSubscriptions()
@@ -149,6 +278,11 @@ interface SubscriptionDao {
         deleteAllRenewalEvents()
         deleteAllRenewalPlans()
         deleteAllReminderRules()
+        deleteAllPriceHistory()
+        deleteAllContributions()
+        deleteAllHouseholdMembers()
+        deleteAllScenarioAdjustments()
+        deleteAllScenarios()
         deleteAllSubscriptions()
         deleteAllPlans()
         deleteAllServices()
@@ -159,6 +293,11 @@ interface SubscriptionDao {
         insertRenewalEvents(snapshot.renewalEvents)
         insertPaymentRecords(snapshot.paymentRecords)
         insertReminderRules(snapshot.reminderRules)
+        insertPriceHistory(snapshot.priceHistory)
+        insertScenarios(snapshot.scenarios)
+        insertScenarioAdjustments(snapshot.scenarioAdjustments)
+        insertHouseholdMembers(snapshot.householdMembers)
+        insertContributions(snapshot.contributions)
     }
 
     @Transaction
@@ -217,10 +356,37 @@ interface SubscriptionDao {
         subscription: SubscriptionEntity,
         fromEpochMillis: Long,
     ) {
+        val latestPrice = findLatestPriceHistory(subscription.id)
         deleteFutureUnconfirmedEvents(subscription.id, fromEpochMillis)
         upsertService(service)
         upsertPlan(plan)
         upsertSubscription(subscription)
+        if (
+            latestPrice == null ||
+            latestPrice.planName != plan.name ||
+            latestPrice.priceMinorUnits != plan.priceMinorUnits ||
+            latestPrice.currencyCode != plan.currencyCode ||
+            latestPrice.billingCycle != plan.billingCycle ||
+            latestPrice.validityDays != plan.validityDays
+        ) {
+            val now = System.currentTimeMillis()
+            insertPriceHistory(
+                PriceHistoryEntity(
+                    id = UUID.randomUUID().toString(),
+                    subscriptionId = subscription.id,
+                    planId = plan.id,
+                    planName = plan.name,
+                    priceMinorUnits = plan.priceMinorUnits,
+                    currencyCode = plan.currencyCode,
+                    billingCycle = plan.billingCycle,
+                    validityDays = plan.validityDays,
+                    recordedAtEpochMillis = maxOf(
+                        now,
+                        (latestPrice?.recordedAtEpochMillis ?: (now - 1L)) + 1L,
+                    ),
+                ),
+            )
+        }
     }
 
     @Transaction
@@ -549,4 +715,20 @@ data class SubscriptionRow(
     val nextPlanName: String?,
     val nextBillingCycle: String?,
     val nextValidityDays: Int?,
+)
+
+data class ScenarioWithAdjustments(
+    @Embedded val scenario: ScenarioEntity,
+    @Relation(parentColumn = "id", entityColumn = "scenarioId")
+    val adjustments: List<ScenarioAdjustmentEntity>,
+)
+
+data class ContributionRow(
+    val id: String,
+    val subscriptionId: String,
+    val householdMemberId: String,
+    val memberName: String,
+    val amountMinorUnits: Long,
+    val currencyCode: String,
+    val updatedAtEpochMillis: Long,
 )

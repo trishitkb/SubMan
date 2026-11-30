@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +49,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.subman.app.data.MoneyParser
 import com.subman.app.data.local.SubscriptionRow
+import com.subman.app.data.model.PriceHistoryEntity
 import com.subman.app.data.model.ServicePreset
 import com.subman.app.data.model.ServicePresets
 import java.text.NumberFormat
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -81,6 +86,8 @@ fun SubscriptionManagementScreen(
     onEdit: (SubscriptionRow) -> Unit,
     onPlanRenewal: (SubscriptionRow) -> Unit,
     onManageReminders: (SubscriptionRow) -> Unit,
+    onPriceHistory: (SubscriptionRow) -> Unit,
+    onManageContributions: (SubscriptionRow) -> Unit,
 ) {
     val subscriptions by viewModel.subscriptions.collectAsState()
     val currencyCode by viewModel.currencyCode.collectAsState()
@@ -226,6 +233,8 @@ fun SubscriptionManagementScreen(
                     onEdit = { onEdit(subscription) },
                     onPlanRenewal = { onPlanRenewal(subscription) },
                     onManageReminders = { onManageReminders(subscription) },
+                    onPriceHistory = { onPriceHistory(subscription) },
+                    onManageContributions = { onManageContributions(subscription) },
                     onArchive = {
                         viewModel.clearOperationError()
                         pendingArchive = subscription
@@ -284,6 +293,8 @@ private fun SubscriptionCard(
     onEdit: () -> Unit,
     onPlanRenewal: () -> Unit,
     onManageReminders: () -> Unit,
+    onPriceHistory: () -> Unit,
+    onManageContributions: () -> Unit,
     onArchive: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -341,9 +352,269 @@ private fun SubscriptionCard(
                     }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onPriceHistory) {
+                    Text("Price history")
+                }
+                TextButton(onClick = onManageContributions) {
+                    Text("Shares")
+                }
+            }
         }
     }
 }
+
+@Composable
+fun PriceHistoryDialog(
+    viewModel: DashboardViewModel,
+    subscription: SubscriptionRow,
+    onDismiss: () -> Unit,
+) {
+    val historyFlow = remember(subscription.id) {
+        viewModel.observePriceHistory(subscription.id)
+    }
+    val history by historyFlow.collectAsState(initial = emptyList())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${subscription.serviceName} price history") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (history.isEmpty()) {
+                    Text("No price changes have been recorded yet.")
+                } else {
+                    history.forEach { record -> PriceHistoryRow(record) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
+
+@Composable
+private fun PriceHistoryRow(record: PriceHistoryEntity) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            "${record.planName} · ${formatCurrency(record.priceMinorUnits, record.currencyCode)}",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            "${record.billingCycle}${record.validityDays?.let { " · $it days" } ?: ""} · " +
+                formatDate(record.recordedAtEpochMillis),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+fun SubscriptionContributionsDialog(
+    viewModel: DashboardViewModel,
+    subscription: SubscriptionRow,
+    onDismiss: () -> Unit,
+) {
+    val members by viewModel.householdMembers.collectAsState()
+    val contributionsFlow = remember(subscription.id) {
+        viewModel.observeContributions(subscription.id)
+    }
+    val contributions by contributionsFlow.collectAsState(initial = emptyList())
+    val error by viewModel.advancedError.collectAsState()
+    val scope = rememberCoroutineScope()
+    var selectedMemberId by remember(subscription.id) { mutableStateOf("") }
+    var amount by remember(subscription.id) { mutableStateOf("") }
+    var selectedContributionId by remember(subscription.id) { mutableStateOf<String?>(null) }
+    var memberMenuExpanded by remember { mutableStateOf(false) }
+    var amountError by remember(subscription.id) { mutableStateOf<String?>(null) }
+    val currencyCode = subscription.currencyCode ?: "INR"
+    val selectedMember = members.firstOrNull { it.id == selectedMemberId }
+    val selectedContribution = contributions.firstOrNull {
+        it.householdMemberId == selectedMemberId
+    }
+    LaunchedEffect(members) {
+        if (members.none { it.id == selectedMemberId } && members.isNotEmpty()) {
+            selectedMemberId = members.first().id
+        }
+    }
+    LaunchedEffect(selectedMemberId, contributions) {
+        if (selectedContributionId == null && amount.isBlank()) {
+            selectedContribution?.let { existing ->
+                selectedContributionId = existing.id
+                amount = BigDecimal.valueOf(existing.amountMinorUnits, 2).toPlainString()
+            }
+        }
+    }
+    val sameCurrencyTotal = contributions
+        .filter { it.currencyCode == currencyCode }
+        .fold(BigDecimal.ZERO) { total, row ->
+            total.add(BigDecimal.valueOf(row.amountMinorUnits))
+        }
+    val currentPrice = subscription.priceMinorUnits?.let(BigDecimal::valueOf)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${subscription.serviceName} household shares") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (members.isEmpty()) {
+                    Text("Add household members in the Advanced tab before assigning shares.")
+                } else {
+                    androidx.compose.foundation.layout.Box {
+                        TextButton(onClick = { memberMenuExpanded = true }) {
+                            Text(selectedMember?.name ?: "Choose member")
+                        }
+                        DropdownMenu(
+                            expanded = memberMenuExpanded,
+                            onDismissRequest = { memberMenuExpanded = false },
+                        ) {
+                            members.forEach { member ->
+                                DropdownMenuItem(
+                                    text = { Text(member.name) },
+                                    onClick = {
+                                        selectedMemberId = member.id
+                                        val existing = contributions.firstOrNull {
+                                            it.householdMemberId == member.id
+                                        }
+                                        selectedContributionId = existing?.id
+                                        amount = existing?.let {
+                                            BigDecimal.valueOf(it.amountMinorUnits, 2).toPlainString()
+                                        }.orEmpty()
+                                        amountError = null
+                                        memberMenuExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = {
+                            amount = it
+                            amountError = null
+                        },
+                        label = { Text("Share amount ($currencyCode)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        enabled = selectedMember != null,
+                    )
+                    amountError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                    error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(
+                        enabled = selectedMember != null,
+                        onClick = {
+                            val parsed = MoneyParser.parseMinorUnits(amount)
+                            if (parsed == null) {
+                                amountError = "Enter a valid amount with up to two decimal places."
+                            } else if (selectedMember != null) {
+                                scope.launch {
+                                    if (
+                                        viewModel.saveContribution(
+                                            subscriptionId = subscription.id,
+                                            memberId = selectedMember.id,
+                                            existingContributionId = selectedContributionId,
+                                            amountMinorUnits = parsed,
+                                            currencyCode = currencyCode,
+                                        )
+                                    ) {
+                                        selectedContributionId = null
+                                        amount = ""
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (selectedContributionId == null) "Add share" else "Update share")
+                    }
+                    if (contributions.any { it.currencyCode != currencyCode }) {
+                        Text(
+                            "Some saved shares use a different currency and are not included in the total.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (currentPrice != null && sameCurrencyTotal > currentPrice) {
+                        Text(
+                            "Assigned shares exceed the current price (${formatCurrency(subscription.priceMinorUnits, currencyCode)}). " +
+                                "The app keeps the shares and does not change the subscription price.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Text(
+                        "Assigned total · ${formatCurrency(sameCurrencyTotal, currencyCode)}",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    contributions.forEach { contribution ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "${contribution.memberName} · " +
+                                    formatCurrency(
+                                        contribution.amountMinorUnits,
+                                        contribution.currencyCode,
+                                    ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    selectedMemberId = contribution.householdMemberId
+                                    selectedContributionId = contribution.id
+                                    amount = BigDecimal.valueOf(
+                                        contribution.amountMinorUnits,
+                                        2,
+                                    ).toPlainString()
+                                },
+                            ) {
+                                Text("Edit")
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        if (viewModel.deleteContribution(contribution.id)) {
+                                            if (selectedContributionId == contribution.id) {
+                                                selectedContributionId = null
+                                                amount = ""
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text("Remove")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
+
+private fun formatCurrency(amountMinorUnits: Long, currencyCode: String): String =
+    formatCurrency(BigDecimal.valueOf(amountMinorUnits), currencyCode)
+
+private fun formatCurrency(amountMinorUnits: BigDecimal, currencyCode: String): String =
+    NumberFormat.getCurrencyInstance(Locale.getDefault()).apply {
+        currency = java.util.Currency.getInstance(currencyCode)
+    }.format(amountMinorUnits.movePointLeft(2))
 
 @Composable
 fun SubscriptionEditorDialog(

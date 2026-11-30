@@ -13,6 +13,7 @@ import com.subman.app.data.IcsCalendarExporter
 import com.subman.app.data.local.ActualSpendingRow
 import com.subman.app.data.local.CalendarRenewalRow
 import com.subman.app.data.local.PlanRow
+import com.subman.app.data.local.ScenarioWithAdjustments
 import com.subman.app.data.local.SubscriptionRow
 import com.subman.app.data.model.PlanEntity
 import com.subman.app.data.model.RenewalEventEntity
@@ -31,6 +32,7 @@ import java.time.LocalDate
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.Currency
 
 class DashboardViewModel(
     private val subscriptionRepository: SubscriptionRepository,
@@ -43,6 +45,8 @@ class DashboardViewModel(
     val operationError = _operationError.asStateFlow()
     private val _calendarError = MutableStateFlow<String?>(null)
     val calendarError = _calendarError.asStateFlow()
+    private val _advancedError = MutableStateFlow<String?>(null)
+    val advancedError = _advancedError.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -95,6 +99,14 @@ class DashboardViewModel(
         settingsRepository.defaultRepeatDaily
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val scenarios: StateFlow<List<ScenarioWithAdjustments>> =
+        subscriptionRepository.observeScenarios()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val householdMembers =
+        subscriptionRepository.observeHouseholdMembers()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun observeCalendarEvents(
         fromEpochMillis: Long,
         untilEpochMillis: Long,
@@ -108,6 +120,114 @@ class DashboardViewModel(
         subscriptionRepository.observeUpcomingRenewals(fromEpochMillis, untilEpochMillis)
 
     fun observePlans(serviceId: String) = subscriptionRepository.observePlans(serviceId)
+
+    fun observePriceHistory(subscriptionId: String) =
+        subscriptionRepository.observePriceHistory(subscriptionId)
+
+    fun observeContributions(subscriptionId: String) =
+        subscriptionRepository.observeContributions(subscriptionId)
+
+    suspend fun createScenario(name: String): Boolean {
+        _advancedError.value = null
+        val normalizedName = name.trim()
+        if (normalizedName.isEmpty() || normalizedName.length > 60) {
+            _advancedError.value = "Scenario names must be 1–60 characters."
+            return false
+        }
+        return try {
+            subscriptionRepository.createScenario(normalizedName)
+            true
+        } catch (exception: SQLiteException) {
+            Log.e("SubMan", "Unable to create scenario", exception)
+            _advancedError.value = "Couldn't create this scenario."
+            false
+        }
+    }
+
+    suspend fun deleteScenario(scenarioId: String): Boolean =
+        runAdvancedDatabaseOperation("delete scenario") {
+            subscriptionRepository.deleteScenario(scenarioId)
+        }
+
+    suspend fun addScenarioAdjustment(
+        scenarioId: String,
+        description: String,
+        currencyCode: String,
+        monthlyDeltaMinorUnits: Long,
+    ): Boolean {
+        _advancedError.value = null
+        val normalizedDescription = description.trim()
+        if (normalizedDescription.isEmpty() || normalizedDescription.length > 80) {
+            _advancedError.value = "Adjustment labels must be 1–80 characters."
+            return false
+        }
+        if (monthlyDeltaMinorUnits == 0L || !isValidCurrency(currencyCode)) {
+            _advancedError.value = "Enter a non-zero monthly change and valid currency."
+            return false
+        }
+        return runAdvancedDatabaseOperation("add scenario adjustment") {
+            subscriptionRepository.addScenarioAdjustment(
+                scenarioId,
+                normalizedDescription,
+                currencyCode,
+                monthlyDeltaMinorUnits,
+            )
+        }
+    }
+
+    suspend fun deleteScenarioAdjustment(adjustmentId: String): Boolean =
+        runAdvancedDatabaseOperation("delete scenario adjustment") {
+            subscriptionRepository.deleteScenarioAdjustment(adjustmentId)
+        }
+
+    suspend fun addHouseholdMember(name: String): Boolean {
+        _advancedError.value = null
+        val normalizedName = name.trim()
+        if (normalizedName.isEmpty() || normalizedName.length > 60) {
+            _advancedError.value = "Member names must be 1–60 characters."
+            return false
+        }
+        return runAdvancedDatabaseOperation("add household member") {
+            subscriptionRepository.addHouseholdMember(normalizedName)
+        }
+    }
+
+    suspend fun deleteHouseholdMember(memberId: String): Boolean =
+        runAdvancedDatabaseOperation("delete household member") {
+            subscriptionRepository.deleteHouseholdMember(memberId)
+        }
+
+    suspend fun saveContribution(
+        subscriptionId: String,
+        memberId: String,
+        existingContributionId: String?,
+        amountMinorUnits: Long,
+        currencyCode: String,
+    ): Boolean {
+        _advancedError.value = null
+        if (amountMinorUnits <= 0L || !isValidCurrency(currencyCode)) {
+            _advancedError.value = "Enter a positive contribution and valid currency."
+            return false
+        }
+        return runAdvancedDatabaseOperation("save household contribution") {
+            subscriptionRepository.saveContribution(
+                subscriptionId,
+                memberId,
+                existingContributionId,
+                amountMinorUnits,
+                currencyCode,
+            )
+        }
+    }
+
+    suspend fun deleteContribution(contributionId: String): Boolean =
+        runAdvancedDatabaseOperation("delete household contribution") {
+            subscriptionRepository.deleteContribution(contributionId)
+        }
+
+    fun clearAdvancedError() {
+        _advancedError.value = null
+    }
 
     suspend fun createBackup(): ByteArray =
         subscriptionRepository.createBackup(settingsRepository.backupSettings())
@@ -477,6 +597,31 @@ class DashboardViewModel(
 
     fun clearOperationError() {
         _operationError.value = null
+    }
+
+    private suspend fun runAdvancedDatabaseOperation(
+        operation: String,
+        block: suspend () -> Unit,
+    ): Boolean {
+        _advancedError.value = null
+        return try {
+            block()
+            true
+        } catch (exception: SQLiteException) {
+            Log.e("SubMan", "Unable to $operation", exception)
+            _advancedError.value = "Couldn't $operation."
+            false
+        }
+    }
+
+    private fun isValidCurrency(currencyCode: String): Boolean {
+        if (!currencyCode.matches(Regex("[A-Z]{3}"))) return false
+        return try {
+            Currency.getInstance(currencyCode)
+            true
+        } catch (exception: IllegalArgumentException) {
+            false
+        }
     }
 }
 

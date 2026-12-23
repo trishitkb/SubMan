@@ -7,19 +7,28 @@ import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -40,6 +49,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,10 +90,10 @@ private data class AppDestination(
 )
 
 private val destinations = listOf(
-    AppDestination("overview", "Overview", "⌂"),
-    AppDestination("calendar", "Calendar", "▦"),
+    AppDestination("overview", "Overview", "◉"),
+    AppDestination("calendar", "Calendar", "▣"),
     AppDestination("subscriptions", "Subscriptions", "▤"),
-    AppDestination("advanced", "Advanced", "◇"),
+    AppDestination("advanced", "Advanced", "◆"),
     AppDestination("settings", "Settings", "⚙"),
 )
 
@@ -108,25 +119,35 @@ fun SubManApp(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingSubscription = null
-                    viewModel.clearOperationError()
-                    showSubscriptionEditor = true
-                },
-            ) {
-                Text(
-                    "+",
-                    modifier = Modifier.semantics {
-                        contentDescription = "Add subscription"
+            val route = currentDestination?.route
+            if (route == "subscriptions" || route == "overview") {
+                FloatingActionButton(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(18.dp),
+                    onClick = {
+                        editingSubscription = null
+                        viewModel.clearOperationError()
+                        showSubscriptionEditor = true
                     },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+                ) {
+                    Text(
+                        "+",
+                        modifier = Modifier.semantics {
+                            contentDescription = "Add subscription"
+                        },
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
             }
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 12.dp,
+            ) {
                 destinations.forEach { destination ->
                     NavigationBarItem(
                         selected = currentDestination?.hierarchy?.any {
@@ -289,12 +310,52 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Overview", style = MaterialTheme.typography.headlineMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Good ${timeOfDay()},", style = MaterialTheme.typography.titleMedium)
+                Text("Your financial snapshot", style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    "Your subscriptions at a glance",
+                    "${spendingSummary.activeSubscriptionCount} active subscriptions",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        item {
+            DashboardHero(
+                monthlySpend = formatTotals(
+                    spendingSummary.monthlyByCurrency,
+                    "No estimable spend",
+                ),
+                annualSpend = formatTotals(
+                    spendingSummary.annualByCurrency,
+                    "No estimable spend",
+                ),
+                trialCount = trialWarnings.size,
+                limitExceeded = limitExceeded,
+            )
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MetricCard(
+                    modifier = Modifier.weight(1f),
+                    label = "Active",
+                    value = spendingSummary.activeSubscriptionCount.toString(),
+                    accent = MaterialTheme.colorScheme.primary,
+                )
+                MetricCard(
+                    modifier = Modifier.weight(1f),
+                    label = "Planned",
+                    value = spendingSummary.plannedSubscriptionCount.toString(),
+                    accent = MaterialTheme.colorScheme.secondary,
+                )
+                MetricCard(
+                    modifier = Modifier.weight(1f),
+                    label = "Next 7 days",
+                    value = nextSevenDayRenewals.size.toString(),
+                    accent = MaterialTheme.colorScheme.tertiary,
                 )
             }
         }
@@ -329,48 +390,6 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                     )} of ${formatAmount(monthlyLimitMinorUnits ?: 0L, currencyCode)}",
                 )
             }
-        }
-        item {
-            SummaryCard(
-                title = "Active subscriptions",
-                value = spendingSummary.activeSubscriptionCount.toString(),
-            )
-        }
-        item {
-            SummaryCard(
-                title = "Planned subscriptions",
-                value = spendingSummary.plannedSubscriptionCount.toString(),
-            )
-        }
-        item {
-            SummaryCard(
-                title = "Monthly equivalent · active",
-                value = formatTotals(spendingSummary.monthlyByCurrency, "No estimable spend"),
-            )
-        }
-        item {
-            SummaryCard(
-                title = "Annual estimate · active",
-                value = formatTotals(spendingSummary.annualByCurrency, "No estimable spend"),
-            )
-        }
-        item {
-            SummaryCard(
-                title = "Monthly equivalent · planned",
-                value = formatTotals(
-                    spendingSummary.plannedMonthlyByCurrency,
-                    "No planned subscriptions",
-                ),
-            )
-        }
-        item {
-            SummaryCard(
-                title = "Monthly equivalent · next active plans",
-                value = formatTotals(
-                    spendingSummary.nextPlanMonthlyByCurrency,
-                    "No estimable next-plan spend",
-                ),
-            )
         }
         item {
             Text("Confirmed payments", style = MaterialTheme.typography.titleLarge)
@@ -476,6 +495,136 @@ private fun OverviewScreen(viewModel: DashboardViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DashboardHero(
+    monthlySpend: String,
+    annualSpend: String,
+    trialCount: Int,
+    limitExceeded: Boolean,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Monthly spend",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        monthlySpend,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (limitExceeded) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    },
+                ) {
+                    Text(
+                        if (limitExceeded) "Over limit" else "On track",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (limitExceeded) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("Annual estimate", style = MaterialTheme.typography.labelMedium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(annualSpend, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("Trials soon", style = MaterialTheme.typography.labelMedium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(trialCount.toString(), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricCard(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    accent: Color,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent),
+            )
+            Text(value, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun timeOfDay(): String {
+    val hour = java.time.LocalTime.now().hour
+    return when (hour) {
+        in 5..11 -> "morning"
+        in 12..16 -> "afternoon"
+        in 17..21 -> "evening"
+        else -> "late"
     }
 }
 
@@ -663,9 +812,30 @@ private fun SettingsScreen(viewModel: DashboardViewModel) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        Text("Currency: $currencyCode")
-        Text("Theme: ${theme.lowercase().replaceFirstChar { it.uppercase() }}")
+        Text("Settings", style = MaterialTheme.typography.headlineLarge)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "SubMan profile",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    "$currencyCode · ${theme.lowercase().replaceFirstChar { it.uppercase() }} theme",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),

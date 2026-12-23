@@ -1,5 +1,6 @@
 # Gradle
 .gradle/
+.kotlin/
 **/build/
 gradle-app.setting
 
@@ -28,3 +29,6 @@ lint-results*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local developer notes
+DEVNOTES.md

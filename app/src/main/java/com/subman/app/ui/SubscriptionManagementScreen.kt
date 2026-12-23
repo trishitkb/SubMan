@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -40,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -158,6 +161,7 @@ fun SubscriptionManagementScreen(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Search subscriptions") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
             )
         }
         item {
@@ -297,26 +301,55 @@ private fun SubscriptionCard(
     onManageContributions: () -> Unit,
     onArchive: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(subscription.serviceName, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        listOfNotNull(
-                            subscription.category,
-                            subscription.planName,
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = statusContainer(subscription.status),
+                        ),
+                    ) {
+                        androidx.compose.material3.Text(
+                            subscription.serviceName.trim().firstOrNull()?.uppercase().orEmpty(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = statusAccent(subscription.status),
+                        )
+                    }
+                    Column {
+                        Text(subscription.serviceName, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            listOfNotNull(
+                                subscription.category,
+                                subscription.planName,
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
                             subscription.status.lowercase().replaceFirstChar { it.uppercase() },
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                            style = MaterialTheme.typography.labelMedium,
+                            color = statusAccent(subscription.status),
+                        )
+                    }
                 }
                 subscription.priceMinorUnits?.let { price ->
                     Text(
@@ -988,6 +1021,23 @@ private fun PresetPickerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun statusContainer(status: String): Color = when (status) {
+    "ACTIVE" -> MaterialTheme.colorScheme.primaryContainer
+    "PLANNED" -> MaterialTheme.colorScheme.secondaryContainer
+    "PAUSED", "ARCHIVED" -> MaterialTheme.colorScheme.surfaceVariant
+    "EXPIRED", "CANCELLED" -> MaterialTheme.colorScheme.errorContainer
+    else -> MaterialTheme.colorScheme.surfaceVariant
+}
+
+@Composable
+private fun statusAccent(status: String): Color = when (status) {
+    "ACTIVE" -> MaterialTheme.colorScheme.primary
+    "PLANNED" -> MaterialTheme.colorScheme.secondary
+    "EXPIRED", "CANCELLED" -> MaterialTheme.colorScheme.error
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 private fun formatDate(epochMillis: Long): String =

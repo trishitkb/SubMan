@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -156,11 +158,11 @@ private fun CalendarPeriodHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = onPrevious) {
-            Text("Previous")
+            Text("‹")
         }
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         TextButton(onClick = onNext) {
-            Text("Next")
+            Text("›")
         }
     }
 }
@@ -391,7 +393,12 @@ private fun RenewalEventCard(event: CalendarRenewalRow) {
         "DISCONTINUE" -> "Discontinue"
         else -> formatMoney(event.expectedAmountMinorUnits, event.currencyCode)
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
         Row(
             modifier = Modifier.padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
